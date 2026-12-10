@@ -101,6 +101,10 @@ describe('server', () => {
     expect(await (await fetch(base + '/%2e%2e/secret.txt')).text()).not.toContain('nope')
     expect((await fetch(base + '/')).headers.get('content-security-policy')).toContain("default-src 'self'")
   })
+  it('lets cross-origin requests send our origin as Referer, which the OpenStreetMap tile servers require', async () => {
+    // same-origin or no-referrer here makes tile.openstreetmap.org answer 403 "Access blocked"
+    expect((await fetch(base + '/')).headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin')
+  })
   it('cannot dodge the guess limit by faking X-Forwarded-For behind a proxy', async () => {
     const app = createApp({ dataDir: join(dir, 'db2'), accessCode: 'letmein', distDir: dist, trustProxy: true })
     await new Promise((r) => app.listen(0, '127.0.0.1', r)); const url = `http://127.0.0.1:${app.address().port}/api/state`

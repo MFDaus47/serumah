@@ -10,6 +10,11 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.
 const MAX_BODY = 15 * 1024 * 1024
 const CSP = "default-src 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https://nominatim.openstreetmap.org https://routing.openstreetmap.de https://router.project-osrm.org; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 
+// Cross-origin requests must carry our origin as Referer: tile.openstreetmap.org (and Nominatim) answer 403
+// "Access blocked" to browser requests without one. This sends only the origin (never paths or query strings)
+// to other sites, the full URL to ourselves, and nothing when going from HTTPS down to HTTP. It is the browser default.
+const REFERRER_POLICY = 'strict-origin-when-cross-origin'
+
 const same = (a, b) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y) }
 
 /** Returns an error string if the body is not a state we are willing to store. */
@@ -101,7 +106,7 @@ export function createApp({ dataDir, accessCode = '', distDir, trustProxy = fals
   }
 
   return createServer(async (req, res) => {
-    res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'same-origin'); res.setHeader('Content-Security-Policy', CSP)
+    res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', REFERRER_POLICY); res.setHeader('Content-Security-Policy', CSP)
     try {
       const url = new URL(req.url ?? '/', 'http://x')
       if (url.pathname.startsWith('/api/')) return await api(req, res, url)
