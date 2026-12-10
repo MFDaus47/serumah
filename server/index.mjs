@@ -49,7 +49,10 @@ export function createApp({ dataDir, accessCode = '', distDir, trustProxy = fals
 
   function authed(req, res) {
     if (!accessCode) return true
-    const ip = (trustProxy && String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim()) || req.socket.remoteAddress || '?'
+    // Behind our own proxy, use X-Real-IP: nginx/Caddy overwrite it with the visitor's address (see deploy/).
+    // Never the first X-Forwarded-For entry: proxies append to that header, so its first entry is whatever
+    // the visitor sent, and a guesser could put a new fake address there each try to dodge the limit.
+    const ip = (trustProxy && String(req.headers['x-real-ip'] ?? '').trim()) || req.socket.remoteAddress || '?'
     const f = fails.get(ip)
     if (f && f.n >= 8 && f.until > Date.now()) { json(res, 429, { error: 'Too many wrong codes. Wait a minute.' }); return false }
     if (same(String(req.headers['x-access-code'] ?? ''), accessCode)) { fails.delete(ip); return true }

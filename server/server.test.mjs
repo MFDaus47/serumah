@@ -101,6 +101,16 @@ describe('server', () => {
     expect(await (await fetch(base + '/%2e%2e/secret.txt')).text()).not.toContain('nope')
     expect((await fetch(base + '/')).headers.get('content-security-policy')).toContain("default-src 'self'")
   })
+  it('cannot dodge the guess limit by faking X-Forwarded-For behind a proxy', async () => {
+    const app = createApp({ dataDir: join(dir, 'db2'), accessCode: 'letmein', distDir: dist, trustProxy: true })
+    await new Promise((r) => app.listen(0, '127.0.0.1', r)); const url = `http://127.0.0.1:${app.address().port}/api/state`
+    const guess = (i, realIp) => fetch(url, { headers: { 'x-access-code': 'guess' + i, 'x-forwarded-for': `10.0.0.${i}`, 'x-real-ip': realIp } }).then((r) => r.status)
+    let last = 0
+    for (let i = 0; i < 10; i++) last = await guess(i, '203.0.113.7')
+    expect(last).toBe(429) // a new fake X-Forwarded-For each time did not help
+    expect(await guess(99, '198.51.100.1')).toBe(401) // a different real visitor is not blocked
+    app.close()
+  })
   it('slows down people guessing the code', async () => {
     let last = 0
     for (let i = 0; i < 10; i++) last = (await call('/api/state', {}, 'guess' + i)).status

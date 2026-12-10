@@ -21,7 +21,7 @@ npm start          # http://localhost:3000
 | `ACCESS_CODE` | The group's shared code, asked once per device. Required (6+ characters) in production. |
 | `PORT` | Default 3000. |
 | `DATA_DIR` | Where the CSV files go. Default `./data`. **Back this folder up.** |
-| `TRUST_PROXY` | Set `1` behind nginx/Caddy/Cloudflare so the wrong-code limit counts real visitors. |
+| `TRUST_PROXY` | Set `1` behind the nginx/Caddy setups in `deploy/` so the wrong-code limit counts real visitors. The app then reads `X-Real-IP`, which those configs overwrite (and fill from `CF-Connecting-IP` behind Cloudflare). Leave it `0` if anything else can reach port 3000 directly, or the header could be faked. |
 
 `.env` is private and git-ignored. `.env.example` shows the shape.
 
