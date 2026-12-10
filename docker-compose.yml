@@ -1,12 +1,33 @@
-# docker compose up -d --build
+# Run the published image (what the server should do):
+#   docker compose pull && docker compose up -d
+# Roll back to an older build: SERUMAH_TAG=<commit sha> docker compose up -d
+# Build it yourself instead (local development):
+#   docker compose up -d --build
 services:
   serumah:
-    build: .
+    image: ghcr.io/mfdaus47/serumah:${SERUMAH_TAG:-latest}
+    build: .                  # used by --build; otherwise the image above is pulled
     restart: unless-stopped
     env_file: .env            # ACCESS_CODE and friends live here, not in the image
     environment:
       TRUST_PROXY: "1"        # nginx/Caddy sits in front; see deploy/
+      # Keep the JavaScript heap well under mem_limit. Near this ceiling Node spends more time
+      # collecting garbage (slower), long before the kernel would have to kill the container.
+      NODE_OPTIONS: "--max-old-space-size=192"
     ports:
       - "127.0.0.1:3000:3000" # only the reverse proxy can reach it
     volumes:
       - ./data:/app/data      # the CSV files. On Linux run once: sudo chown 1000:1000 data
+
+    # Resource limits: protect the shared server, and make overload mean "slower", not "down".
+    # Measured (Dec 2026): idle ~50 MB; a few housemates with photos ~110 MB; worst case
+    # (14 MB of photos, the upload limit, with 8 saves and loads at once) peaks at ~260-290 MB.
+    # 384 MB leaves ~25% headroom over that worst case. 256 MB would be OOM-killed in it.
+    cpus: "0.5"               # CPU is throttled, never killed: heavy moments just take longer
+    mem_limit: 384m           # hard ceiling; going over it is the only thing that kills the app
+    mem_reservation: 128m     # what it normally needs; the host reclaims down to this first when tight
+    logging:                  # Docker keeps logs forever by default; cap them so they can't fill the disk
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
