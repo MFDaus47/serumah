@@ -21,7 +21,7 @@ npm start          # http://localhost:3000
 | `ACCESS_CODE` | The group's shared code, asked once per device. Required (6+ characters) in production. |
 | `PORT` | Default 3000. |
 | `DATA_DIR` | Where the CSV files go. Default `./data`. **Back this folder up.** |
-| `TRUST_PROXY` | Set `1` behind nginx/Caddy/Cloudflare so the wrong-code limit counts real visitors. |
+| `TRUST_PROXY` | Set `1` behind the nginx/Caddy setups in `deploy/` so the wrong-code limit counts real visitors. The app then reads `X-Real-IP`, which those configs overwrite (and fill from `CF-Connecting-IP` behind Cloudflare). Leave it `0` if anything else can reach port 3000 directly, or the header could be faked. |
 
 `.env` is private and git-ignored. `.env.example` shows the shape.
 
@@ -38,12 +38,16 @@ You need a small server (any VPS) and a subdomain, for example `serumah.yourdoma
 1. **DNS:** add an `A` record for `serumah` pointing to the server's IP address.
 2. **Copy the project** to the server (`git clone`, or upload), then create `.env` from `.env.example` and choose a good `ACCESS_CODE`.
 3. **Start it**, either:
-   - Docker: `docker compose up -d --build` (on Linux first run `mkdir -p data && sudo chown 1000:1000 data`)
+   - Docker, using the image GitHub Actions publishes on every push to `main`: `docker compose pull && docker compose up -d` (on Linux first run `mkdir -p data && sudo chown 1000:1000 data`). Nothing is built on the server. To go back to an older build: `SERUMAH_TAG=<commit sha> docker compose up -d`. To build on the machine itself instead: `docker compose up -d --build`.
    - or Node 20.12+: `npm ci && npm run build`, then `deploy/serumah.service` (systemd) or `npm start`.
 4. **HTTPS and the subdomain:** put a reverse proxy in front. `deploy/Caddyfile` is the shortest (automatic HTTPS). `deploy/nginx.conf` is the nginx version (add HTTPS with `certbot --nginx`). Replace `serumah.example.com` with your name.
 5. Open the subdomain, enter the code, and your data is there. The first person to open an empty server uploads what is in their browser (or the sample data).
 
 The app is served from the root of the subdomain, so no extra path settings are needed. Changing the app name later is only a text change (`index.html`, `src/App.tsx`, `package.json`) plus the logo files in `public/`.
+
+### Resource limits
+
+`docker-compose.yml` caps the container at half a CPU and 384 MB of memory, with a 10 MB × 3 log cap. Too much CPU work only makes requests slower. Memory is kept in check by the app itself: at most two requests that load or save the whole list run at once and the rest wait their turn, and the JavaScript heap is capped at 192 MB so Node works harder at cleaning up long before Docker would stop the container. The numbers and how they were measured are in the comments in `docker-compose.yml`.
 
 ## Moving your existing data
 

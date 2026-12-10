@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createApp } from './index.mjs'
+import { createApp, gate } from './index.mjs'
 import { fromCsv, parseCsv, toCsv } from './csv.mjs'
 import { TABLES } from './db.mjs'
 
@@ -24,9 +24,31 @@ describe('csv', () => {
     expect(parseCsv(text)[2][0]).toBe('-5') // plain numbers are untouched
     expect(fromCsv(cols, text)).toEqual([{ a: '=1+1' }, { a: '-5' }])
   })
+  it('reads quoted, doubled-quote and mixed fields the same way as before', () => {
+    expect(parseCsv('a,"b ""c"" d",e\r\n"x\ny",,z')).toEqual([['a', 'b "c" d', 'e'], ['x\ny', '', 'z']])
+    expect(parseCsv('\ufeffa,b\n')).toEqual([['a', 'b']])
+  })
+  it('handles a photo-sized cell', () => {
+    const cols = [['j', 'j']], big = ['data:image/jpeg;base64,' + 'A'.repeat(2_000_000)]
+    expect(fromCsv(cols, toCsv(cols, [{ j: big }]))[0].j[0]).toHaveLength(big[0].length)
+  })
   it('reads numbers, optional numbers, booleans and JSON', () => {
     const cols = [['n', 'n'], ['o', 'N'], ['b', 'b'], ['j', 'j']]
     expect(fromCsv(cols, toCsv(cols, [{ n: 5, b: true, j: ['a,b'] }]))).toEqual([{ n: 5, b: true, j: ['a,b'] }])
+  })
+})
+
+describe('gate', () => {
+  it('never runs more than the limit at once, and runs everyone in the end', async () => {
+    const g = gate(2); let now = 0, most = 0
+    const task = (i) => g(async () => { now++; most = Math.max(most, now); await new Promise((r) => setTimeout(r, 5)); now--; return i })
+    expect(await Promise.all([0, 1, 2, 3, 4, 5].map(task))).toEqual([0, 1, 2, 3, 4, 5])
+    expect(most).toBe(2)
+  })
+  it('frees the slot when a task throws', async () => {
+    const g = gate(1)
+    await expect(g(async () => { throw new Error('boom') })).rejects.toThrow('boom')
+    expect(await g(async () => 'next')).toBe('next')
   })
 })
 
@@ -48,8 +70,10 @@ describe('server', () => {
   })
   it('starts empty, saves, and reads back what it saved', async () => {
     expect((await (await call('/api/state')).json())).toEqual({ rev: 0, state: null })
+    expect((await (await call('/api/rev')).json())).toEqual({ rev: 0 })
     const put = await call('/api/state', { method: 'PUT', body: JSON.stringify({ rev: 0, state: state() }) })
     expect(await put.json()).toEqual({ rev: 1 })
+    expect((await (await call('/api/rev')).json())).toEqual({ rev: 1 })
     const got = await (await call('/api/state')).json()
     expect(got.rev).toBe(1)
     expect(got.state.tenants[0]).toEqual(state().tenants[0])
@@ -76,6 +100,16 @@ describe('server', () => {
     expect(await (await fetch(base + '/listings')).text()).toContain('app')
     expect(await (await fetch(base + '/%2e%2e/secret.txt')).text()).not.toContain('nope')
     expect((await fetch(base + '/')).headers.get('content-security-policy')).toContain("default-src 'self'")
+  })
+  it('cannot dodge the guess limit by faking X-Forwarded-For behind a proxy', async () => {
+    const app = createApp({ dataDir: join(dir, 'db2'), accessCode: 'letmein', distDir: dist, trustProxy: true })
+    await new Promise((r) => app.listen(0, '127.0.0.1', r)); const url = `http://127.0.0.1:${app.address().port}/api/state`
+    const guess = (i, realIp) => fetch(url, { headers: { 'x-access-code': 'guess' + i, 'x-forwarded-for': `10.0.0.${i}`, 'x-real-ip': realIp } }).then((r) => r.status)
+    let last = 0
+    for (let i = 0; i < 10; i++) last = await guess(i, '203.0.113.7')
+    expect(last).toBe(429) // a new fake X-Forwarded-For each time did not help
+    expect(await guess(99, '198.51.100.1')).toBe(401) // a different real visitor is not blocked
+    app.close()
   })
   it('slows down people guessing the code', async () => {
     let last = 0

@@ -29,6 +29,12 @@ export function readDb(dir) {
   return { rev: meta.rev ?? 0, state }
 }
 
+/** Just the revision number, from the small meta.json, without loading every CSV (and its photos). */
+export function readRev(dir) {
+  const metaFile = join(dir, 'meta.json')
+  return existsSync(metaFile) ? JSON.parse(readFileSync(metaFile, 'utf8')).rev ?? 0 : 0
+}
+
 const atomic = (file, text) => { const tmp = file + '.tmp'; writeFileSync(tmp, text); renameSync(tmp, file) }
 
 export function writeDb(dir, rev, state) {

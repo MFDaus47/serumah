@@ -11,16 +11,26 @@ export const cell = (v) => {
 const uncell = (s) => (s[0] === "'" && FORMULA.test(s.slice(1)) ? s.slice(1) : s)
 
 export function parseCsv(text) {
-  const rows = []; let row = [], f = '', q = false, i = 0
-  if (text.charCodeAt(0) === 0xfeff) i = 1
+  // Fields are cut out with slice() instead of being built one character at a time (f += c).
+  // f += c makes V8 keep a rope of one small node per character, so a 1 MB photo cell cost tens of MB.
+  const rows = []; let row = [], parts = [], q = false, i = text.charCodeAt(0) === 0xfeff ? 1 : 0, s = i
+  const field = (to) => { parts.push(text.slice(s, to)); const f = parts.length === 1 ? parts[0] : parts.join(''); parts = []; return f }
   for (; i < text.length; i++) {
-    const c = text[i]
-    if (q) { if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++ } else q = false } else f += c }
-    else if (c === '"') q = true
-    else if (c === ',') { row.push(f); f = '' }
-    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(f); rows.push(row); row = []; f = '' }
-    else f += c
+    const c = text.charCodeAt(i)
+    if (q) {
+      if (c !== 34) continue // 34 is "
+      parts.push(text.slice(s, i))
+      if (text.charCodeAt(i + 1) === 34) { parts.push('"'); i++ } else q = false
+      s = i + 1
+    } else if (c === 34) { parts.push(text.slice(s, i)); q = true; s = i + 1 }
+    else if (c === 44) { row.push(field(i)); s = i + 1 } // 44 is ,
+    else if (c === 10 || c === 13) { // \n or \r
+      row.push(field(i)); rows.push(row); row = []
+      if (c === 13 && text.charCodeAt(i + 1) === 10) i++
+      s = i + 1
+    }
   }
+  const f = field(text.length)
   if (f !== '' || row.length) { row.push(f); rows.push(row) }
   return rows.filter((r) => r.length > 1 || r[0] !== '')
 }
