@@ -24,6 +24,14 @@ describe('csv', () => {
     expect(parseCsv(text)[2][0]).toBe('-5') // plain numbers are untouched
     expect(fromCsv(cols, text)).toEqual([{ a: '=1+1' }, { a: '-5' }])
   })
+  it('reads quoted, doubled-quote and mixed fields the same way as before', () => {
+    expect(parseCsv('a,"b ""c"" d",e\r\n"x\ny",,z')).toEqual([['a', 'b "c" d', 'e'], ['x\ny', '', 'z']])
+    expect(parseCsv('\ufeffa,b\n')).toEqual([['a', 'b']])
+  })
+  it('handles a photo-sized cell', () => {
+    const cols = [['j', 'j']], big = ['data:image/jpeg;base64,' + 'A'.repeat(2_000_000)]
+    expect(fromCsv(cols, toCsv(cols, [{ j: big }]))[0].j[0]).toHaveLength(big[0].length)
+  })
   it('reads numbers, optional numbers, booleans and JSON', () => {
     const cols = [['n', 'n'], ['o', 'N'], ['b', 'b'], ['j', 'j']]
     expect(fromCsv(cols, toCsv(cols, [{ n: 5, b: true, j: ['a,b'] }]))).toEqual([{ n: 5, b: true, j: ['a,b'] }])
