@@ -1,5 +1,6 @@
 # Builds the Docker image and publishes it to GitHub Container Registry (ghcr.io).
 #   push to main  -> test, build, push  ghcr.io/<owner>/serumah:<commit sha> and :latest
+#   push to main  -> then deploy that exact sha to serumah.mfdaus.dev (deploy job, "production" environment)
 #   pull request  -> test and build only (proves the Dockerfile still works; nothing is pushed)
 name: Docker image
 
@@ -13,10 +14,11 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same branch cancels the older run instead of racing it to :latest.
+# On a PR, a newer push cancels the older run (no point testing stale code).
+# On main, runs queue instead: cancelling one mid-deploy could stop it between steps.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   REGISTRY: ghcr.io
@@ -39,6 +41,9 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm test
+      # The server-side deploy script: static analysis + its tests (fake docker, no server needed).
+      - run: shellcheck deploy/*.sh
+      - run: bash deploy/deploy.test.sh
 
   image:
     needs: test # never publish an image whose tests fail
@@ -81,3 +86,52 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  deploy:
+    needs: image # only deploy an image that was built, pushed, and passed tests
+    # vars.DEPLOY_ENABLED is an on/off switch in repo settings (Settings > Secrets and variables >
+    # Actions > Variables). Set it to true once the server is set up; set it to false to pause
+    # auto-deploys without a code change. The image is still built and pushed either way.
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The "production" environment holds the deploy secrets. In repo settings it is limited to the
+    # main branch, so a workflow running from any other branch or a PR can't read them at all.
+    environment:
+      name: production
+      url: https://serumah.mfdaus.dev
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false # never kill a deploy halfway; the next one waits its turn
+    permissions: {} # this job needs no GitHub API access at all
+    steps:
+      # No third-party SSH action: plain OpenSSH (already on the runner) is less code to trust.
+      # Secrets go in through env:, never pasted into the script with ${{ }}, so no value can
+      # turn into shell code. GitHub masks them in logs (matters: this repo and its logs are public).
+      - name: Deploy ${{ github.sha }}
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          SHA: ${{ github.sha }}
+        run: |
+          umask 077
+          dir="$RUNNER_TEMP/ssh"
+          mkdir -p "$dir"
+          printf '%s\n' "$SSH_KEY" > "$dir/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$dir/known_hosts"
+          # StrictHostKeyChecking=yes + our own known_hosts: refuse any server whose key we didn't pin,
+          # instead of trusting whatever answers on first use (that's how a MITM would get in).
+          # The server ignores what we ask to run (forced command) and only reads the SHA from it.
+          ssh -i "$dir/key" \
+            -o IdentitiesOnly=yes \
+            -o UserKnownHostsFile="$dir/known_hosts" \
+            -o StrictHostKeyChecking=yes \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -o ServerAliveInterval=15 \
+            "root@$HOST" "$SHA"
+
+      - name: Remove the key from the runner
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/ssh"
