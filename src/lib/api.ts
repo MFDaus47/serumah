@@ -4,6 +4,14 @@ const KEY = 'rentfriend-code'
 export const getCode = () => localStorage.getItem(KEY) ?? ''
 export const setCode = (c: string) => localStorage.setItem(KEY, c)
 export class Locked extends Error {}
+/** An invite link looks like /#join=CODE. Take the code out of the address bar so it is not left in view or in a screenshot. */
+export function takeInvite(): string {
+  const m = /^#join=(.*)$/.exec(location.hash)
+  if (!m) return ''
+  history.replaceState(null, '', location.pathname + location.search)
+  try { return decodeURIComponent(m[1]).trim() } catch { return '' }
+}
+export const inviteLink = () => getCode() ? `${location.origin}${location.pathname}#join=${encodeURIComponent(getCode())}` : ''
 export class Conflict extends Error { rev = 0 }
 export class NoServer extends Error {}
 

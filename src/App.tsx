@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { Provider, useApp } from './store'
+import { inviteLink } from './lib/api'
 import { AutoCtx, useAutomation } from './lib/auto'
 import MapPage from './pages/MapPage'
 import Properties from './pages/Properties'
@@ -15,8 +16,8 @@ const fromHash = (): Page => { const h = decodeURIComponent(location.hash.slice(
 const Logo = ({ size = 30 }: { size?: number }) => <img src="/logo.png" width={size} height={size} alt="" className="rounded-[22%]" style={{ boxShadow: "0 1px 2px #1a24591a, 0 4px 14px -4px #3c5ac866" }} />
 
 function Lock() {
-  const { unlock } = useApp()
-  const [code, setCode] = useState(''), [err, setErr] = useState(''), [shake, setShake] = useState(0), [busy, setBusy] = useState(false)
+  const { unlock, lockNote } = useApp()
+  const [code, setCode] = useState(''), [err, setErr] = useState(''), [shake, setShake] = useState(0), [busy, setBusy] = useState(false), [show, setShow] = useState(false)
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setBusy(true)
     const m = await unlock(code); setBusy(false)
@@ -24,15 +25,24 @@ function Lock() {
   }
   return (
     <div className="grid min-h-screen place-items-center p-6">
-      <form onSubmit={submit} className="rise w-full max-w-sm rounded-[32px] bg-white/75 p-8 text-center shadow-xl ring-1 ring-white backdrop-blur-2xl">
-        <div className="float mx-auto mb-4 w-fit"><Logo size={84} /></div>
+      <form onSubmit={submit} className="rise w-full max-w-md rounded-[32px] bg-white/75 px-8 pb-8 pt-10 text-center shadow-xl ring-1 ring-white backdrop-blur-2xl">
+        <div className="halo mx-auto mb-5 w-fit"><div className="float"><Logo size={92} /></div></div>
         <h1 className="text-3xl">Serumah</h1>
-        <p className="mb-5 mt-1 text-sm text-ink/55">Enter the group's access code to open your shared rental map.</p>
-        <div key={shake} className={shake ? 'shake' : ''}>
-          <input className="inp text-center text-base" type="password" autoFocus placeholder="Access code" value={code} onChange={(e) => { setCode(e.target.value); setErr('') }} autoComplete="current-password" />
+        <p className="mx-auto mt-2 max-w-[28ch] text-[15px] leading-snug text-ink/70">One shared map for finding a home together.</p>
+        <div className="mt-4 flex flex-wrap justify-center gap-1.5 text-xs font-medium text-indigo-800">
+          {['Commutes', 'Train routes', 'Split costs'].map((t, i) => <span key={t} className="rise rounded-full bg-indigo-50 px-2.5 py-1" style={{ animationDelay: `${300 + i * 90}ms` }}>{t}</span>)}
         </div>
-        <div className="mt-2 h-4 text-xs text-red-600">{err}</div>
-        <button className="btn btn-primary mt-2 w-full justify-center py-2.5 text-base" disabled={!code || busy}>{busy ? 'Checking…' : 'Open'}</button>
+        {lockNote && <div className="fade mt-5 rounded-xl bg-amber-50 p-3 text-left text-sm text-amber-800">{lockNote}</div>}
+        <div key={shake} className={`mt-6 ${shake ? 'shake' : ''}`}>
+          <label className="lbl text-left" htmlFor="code">Access code</label>
+          <div className="relative">
+            <input id="code" className="inp !py-3 pr-16 text-center text-base tracking-wide" type={show ? 'text' : 'password'} autoFocus placeholder="Type the group's code" value={code} onChange={(e) => { setCode(e.target.value); setErr('') }} autoComplete="current-password" />
+            <button type="button" className="absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer rounded-full px-2.5 py-1 text-xs font-medium text-ink/60 hover:bg-black/5" onClick={() => setShow(!show)} aria-pressed={show}>{show ? 'Hide' : 'Show'}</button>
+          </div>
+        </div>
+        <div className="mt-2 h-4 text-xs text-red-600" role="alert">{err}</div>
+        <button className="btn btn-primary mt-2 w-full justify-center py-3 text-base" disabled={!code || busy}>{busy ? 'Checking…' : 'Open Serumah'}</button>
+        <p className="mt-5 text-xs leading-relaxed text-ink/55">Got an invite link? Just open it and you are in. Otherwise ask whoever set up your group. This device stays signed in.</p>
       </form>
     </div>
   )
@@ -59,6 +69,7 @@ function DataMenu() {
         <div className="menu">
           <button onClick={save}>Download backup (JSON)</button>
           <button onClick={() => file.current?.click()}>Restore from backup…</button>
+          {sync !== 'local' && inviteLink() && <button onClick={() => { navigator.clipboard.writeText(inviteLink()).then(() => toast('Invite link copied. Anyone with it can open Serumah, so share it only with your group.'), () => window.prompt('Copy this invite link (Ctrl+C), then send it to your group:', inviteLink())); setOpen(false) }}>Copy invite link</button>}
           {sync !== 'local' && <><hr /><button onClick={() => csv('properties')}>Listings as spreadsheet (CSV)</button><button onClick={() => csv('tenants')}>Housemates (CSV)</button><button onClick={() => csv('workplaces')}>Workplaces (CSV)</button></>}
           <hr />
           <button className="text-red-600" onClick={() => { setOpen(false); if (confirm(`Replace ALL data with the sample setup?${sync === 'local' ? '' : ' This changes it for everyone in the group.'}`)) { reset(); toast('Back to the sample setup') } }}>Reset to sample data…</button>
@@ -85,7 +96,7 @@ function Shell() {
   useLayoutEffect(() => { const b = nav.current?.querySelector<HTMLElement>('[aria-current="page"]'); if (b) setInd({ x: b.offsetLeft, w: b.offsetWidth }) }, [page])
   const [dot, label] = SYNC[sync]
   return (
-    <div className="min-h-screen">
+    <div className="enter min-h-screen">
       <header className="sticky top-0 z-[1500] flex flex-wrap items-center gap-x-5 gap-y-1 border-b border-black/5 bg-white/70 px-4 py-2 backdrop-blur-xl">
         <div className="flex items-center gap-2 text-[17px] font-semibold tracking-tight text-ink"><Logo size={30} />Serumah</div>
         <nav ref={nav} className="relative flex gap-0.5 rounded-full bg-black/5 p-0.5" aria-label="Pages">

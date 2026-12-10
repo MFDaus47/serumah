@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { AppState, Saved } from './types'
 import { seed } from './lib/seed'
-import { api, Conflict, Locked, setCode } from './lib/api'
+import { api, Conflict, Locked, setCode, takeInvite } from './lib/api'
 
 const KEY = 'rentfriend-v1', OLD_KEY = 'rental-finder-v1'
 
@@ -33,6 +33,7 @@ type Ctx = {
   /** silent = background automation: not undoable, so Undo never reverts fetched data. */
   set: (f: (s: AppState) => Partial<AppState>, silent?: boolean) => void
   unlock: (code: string) => Promise<string>
+  lockNote: string
   toasts: ToastItem[]; toast: (text: string, o?: { undo?: boolean; tone?: 'ok' | 'warn' }) => void; dismiss: (id: number) => void
   exportJson: () => string; importJson: (text: string) => string; downloadCsv: (table: string) => Promise<void>
 }
@@ -50,6 +51,8 @@ export function Provider({ children }: { children: ReactNode }) {
   const [saveError, setErr] = useState('')
   const [toasts, setToasts] = useState<ToastItem[]>([])
   const [tick, setTick] = useState(0)
+  const [lockNote, setLockNote] = useState('')
+  const invited = useRef(false)
   const [, bump] = useState(0)
   const cur = useRef(st), synced = useRef<AppState | null>(null), rev = useRef(0), saving = useRef(false)
   const hist = useRef<AppState[]>([]), last = useRef(0), tid = useRef(0)
@@ -63,6 +66,8 @@ export function Provider({ children }: { children: ReactNode }) {
 
   // ---- load: server first, this browser as the fallback -------------------------------------
   const boot = async () => {
+    const inv = takeInvite()
+    if (inv) { setCode(inv); invited.current = true }
     try {
       await api.health()
       setMode('server')
@@ -72,13 +77,13 @@ export function Provider({ children }: { children: ReactNode }) {
       else { apply(loadLocal()); setSync('saving') }
       setPhase('ready')
     } catch (e) {
-      if (e instanceof Locked) { setMode('server'); setPhase('locked') }
+      if (e instanceof Locked) { setMode('server'); if (invited.current) { setLockNote('That invite link is not valid any more. Enter the access code instead, or ask for a new link.'); invited.current = false } setPhase('locked') }
       else { setMode('local'); setSync('local'); apply(loadLocal()); setPhase('ready') }
     }
   }
   useEffect(() => { boot() }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const unlock = async (code: string) => {
-    setCode(code.trim())
+    setCode(code.trim()); setLockNote('')
     try { await api.load() } catch (e) { return e instanceof Locked ? e.message : 'Could not reach the server' }
     await boot(); return ''
   }
@@ -153,7 +158,7 @@ export function Provider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <C.Provider value={{ st, get: () => cur.current, phase, sync, saveError, set, undo, canUndo: hist.current.length > 0, unlock, toasts, toast, dismiss, exportJson, importJson, downloadCsv,
+    <C.Provider value={{ st, get: () => cur.current, phase, sync, saveError, set, undo, canUndo: hist.current.length > 0, unlock, lockNote, toasts, toast, dismiss, exportJson, importJson, downloadCsv,
       reset: () => { hist.current = []; apply(normalize(null)) } }}>{children}</C.Provider>
   )
 }
