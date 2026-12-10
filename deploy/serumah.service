@@ -1,0 +1,14 @@
+# Without Docker:  sudo cp deploy/serumah.service /etc/systemd/system/ && sudo systemctl enable --now serumah
+[Unit]
+Description=Serumah
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/serumah
+ExecStart=/usr/bin/node server/index.mjs
+Restart=on-failure
+User=www-data
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=multi-user.target

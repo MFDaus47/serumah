@@ -1,0 +1,89 @@
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { useApp } from '../store'
+import { ckey, nearestStations } from './calc'
+import { geocode, reverseArea, route } from './geo'
+import type { Commute, Mode } from '../types'
+
+const failed = new Set<string>() // jobs that errored or found nothing; "Retry" clears it
+const missed = new Set<string>() // names geocoding could not find
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+export const sig = (...n: (number | undefined)[]) => n.map((x) => x?.toFixed(5)).join(',')
+
+/** Candidate address searches, most specific first. Nominatim sometimes lacks full addresses but knows the building. */
+export function queries(name: string, address: string) {
+  const parts = address.split(',').map((x) => x.trim()).filter(Boolean)
+  const city = parts.slice(-3, -1).join(', ')
+  const drops = [0, 1, 2].map((k) => parts.slice(k).join(', ')).filter((_, k) => parts.length - k >= 4)
+  return [...new Set([...drops, ...drops.map((d) => d.replace(/\bSection\b/gi, 'Seksyen')), `${name}, ${city}`])].filter((q) => q.length > 3)
+}
+
+export interface Auto { status: string; retry: () => void; lost: string[] }
+export const AutoCtx = createContext<Auto>({ status: '', retry: () => {}, lost: [] })
+// eslint-disable-next-line react-refresh/only-export-components
+export const useAuto = () => useContext(AutoCtx)
+
+/** Background automation: locations, areas, walking/driving routes. Never invents values; failures stay "unavailable". */
+export function useAutomation() {
+  const { st, set, get } = useApp()
+  const running = useRef(false)
+  const [status, setStatus] = useState('')
+  const [tick, setTick] = useState(0)
+  const [lost, setLost] = useState<string[]>([]) // names the address search could not find
+
+  useEffect(() => {
+    if (running.current) return
+    running.current = true
+    ;(async () => {
+      for (let guard = 0; guard < 500; guard++) {
+        const s = get() // always the latest state, even right after a background write
+        let cur = '' // the job in flight: if it throws, it is marked failed so it is not retried in a loop
+        try {
+          const g = [...s.workplaces.map((x) => ({ ...x, k: 'w' as const })), ...s.properties.map((x) => ({ ...x, k: 'p' as const }))]
+            .find((x) => x.lat == null && x.address && !/confirm/i.test(x.address) && !failed.has(`g|${x.id}|${x.address}`))
+          if (g) {
+            cur = `g|${g.id}|${g.address}`; setStatus(`Locating ${g.name}…`)
+            let hit = null
+            for (const q of queries(g.name, g.address)) { hit = await geocode(q); await sleep(1100); if (hit) break }
+            if (!hit) { failed.add(cur); missed.add(g.name); setLost([...missed]) } else {
+              missed.delete(g.name); setLost([...missed])
+              const list = g.k === 'w' ? 'workplaces' : 'properties'
+              set((x) => ({ [list]: (x[list] as { id: string }[]).map((e) => (e.id === g.id ? { ...e, lat: hit!.lat, lng: hit!.lng, geo: 'auto' } : e)) }), true)
+            }
+            continue
+          }
+          const ap = s.properties.find((p) => p.lat != null && (!p.area || p.areaAuto) && p.areaSig !== sig(p.lat, p.lng) && !failed.has(`a|${p.id}|${sig(p.lat, p.lng)}`))
+          if (ap) {
+            const sg = sig(ap.lat, ap.lng); cur = `a|${ap.id}|${sg}`
+            setStatus(`Finding the area of ${ap.name}…`)
+            const area = await reverseArea(ap.lat!, ap.lng!); await sleep(1100)
+            if (area) set((x) => ({ properties: x.properties.map((e) => (e.id === ap.id && sig(e.lat, e.lng) === sg && (!e.area || e.areaAuto) ? { ...e, area, areaAuto: true, areaSig: sg } : e)) }), true)
+            else failed.add(cur)
+            continue
+          }
+          const job = s.properties.filter((p) => p.status !== 'Rejected' && p.lat != null).flatMap((p) => s.workplaces.filter((w) => w.active && w.lat != null).flatMap((w) =>
+            (['walking', 'driving'] as Mode[]).map((m) => ({ p, w, m, key: ckey(p.id, w.id, m), sg: sig(p.lat, p.lng, w.lat, w.lng) })))
+          ).find((j) => { const c = s.commutes[j.key]; return c?.source !== 'manual' && c?.sig !== j.sg && !failed.has(j.key + j.sg) })
+          if (job) {
+            cur = job.key + job.sg; setStatus(`Routing ${job.p.name} → ${job.w.name} (${job.m})…`)
+            const r = await route([job.p.lat!, job.p.lng!], [job.w.lat!, job.w.lng!], job.m === 'walking' ? 'foot' : 'car')
+            const c: Commute = { minutes: Math.round(r.seconds / 60), distKm: r.meters / 1000, walkM: job.m === 'walking' ? r.meters : undefined, sig: job.sg, source: 'routing', updatedAt: new Date().toISOString() }
+            set((x) => ({ commutes: { ...x.commutes, [job.key]: c } }), true); await sleep(500); continue
+          }
+          const wj = s.properties.filter((p) => p.lat != null).map((p) => ({ p, n: nearestStations(p, s.stations, 1)[0] })).find((j) => j.n && s.walk[`${j.p.id}|${j.n.s.id}`]?.sig !== sig(j.p.lat, j.p.lng) && !failed.has(`s|${j.p.id}|${j.n.s.id}|${sig(j.p.lat, j.p.lng)}`))
+          if (wj) {
+            const k = `${wj.p.id}|${wj.n!.s.id}`, sg = sig(wj.p.lat, wj.p.lng); cur = `s|${k}|${sg}`
+            setStatus(`Walking route to ${wj.n!.s.name}…`)
+            const r = await route([wj.p.lat!, wj.p.lng!], [wj.n!.s.lat, wj.n!.s.lng], 'foot')
+            set((x) => ({ walk: { ...x.walk, [k]: { m: r.meters, min: r.seconds / 60, sig: sg } } }), true); await sleep(500); continue
+          }
+          setStatus(missed.size ? `Couldn't find ${[...missed].join(', ')} automatically. Drag or click its spot on the Map page.` : ''); break
+        } catch (e) {
+          if (cur) failed.add(cur)
+          setStatus('Automation paused: ' + (e instanceof Error ? e.message : 'network error')); await sleep(1500)
+        }
+      }
+      running.current = false
+    })()
+  }, [st.workplaces, st.properties, tick]) // eslint-disable-line react-hooks/exhaustive-deps
+  return { status, lost, retry: () => { failed.clear(); missed.clear(); setLost([]); setTick((n) => n + 1) } }
+}

@@ -1,0 +1,9 @@
+SELECT ?s ?sLabel ?c ?lineLabel ?stateLabel ?opened ?closed WHERE {
+  SERVICE wikibase:box { ?s wdt:P625 ?c . bd:serviceParam wikibase:cornerSouthWest "Point(101.30 2.70)"^^geo:wktLiteral . bd:serviceParam wikibase:cornerNorthEast "Point(102.00 3.45)"^^geo:wktLiteral . }
+  ?s wdt:P31/wdt:P279* wd:Q55488 .
+  OPTIONAL { ?s wdt:P81 ?line }
+  OPTIONAL { ?s wdt:P5817 ?state }
+  OPTIONAL { ?s wdt:P1619 ?opened }
+  OPTIONAL { ?s wdt:P576 ?closed }
+  SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
+}

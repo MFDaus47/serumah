@@ -1,0 +1,61 @@
+# Serumah
+
+Find a rental that works for everyone in the group: see each listing on a map, how far it is from each workplace, which trains reach it (with changes), and what it costs each person. Built for the Feb–Jul 2027 internship in Kuala Lumpur.
+
+Data is kept in plain **CSV files** on the server, so the whole group sees the same thing and you can open the files in Excel.
+
+## Run it on your computer
+
+```powershell
+npm install
+npm run build
+npm start          # http://localhost:3000
+```
+
+`npm start` reads `.env` (see below). While developing, run `npm run server` in one terminal and `npm run dev` in another, then open http://localhost:5173. If the server is not running, the app still works and keeps data in that browser only.
+
+## Settings (`.env`)
+
+| Name | What it does |
+|---|---|
+| `ACCESS_CODE` | The group's shared code, asked once per device. Required (6+ characters) in production. |
+| `PORT` | Default 3000. |
+| `DATA_DIR` | Where the CSV files go. Default `./data`. **Back this folder up.** |
+| `TRUST_PROXY` | Set `1` behind nginx/Caddy/Cloudflare so the wrong-code limit counts real visitors. |
+
+`.env` is private and git-ignored. `.env.example` shows the shape.
+
+## What is saved where
+
+`data/` holds `properties.csv`, `tenants.csv`, `workplaces.csv` and `meta.json` (costs settings, saved scenarios, cached drive times). Each save writes a new file and swaps it in, so a crash cannot leave a half-written file. Two people saving at once: the second save is refused, the app loads the other person's version and says so; the app also checks for changes every 15 seconds.
+
+From the **⋯** menu you can download a JSON backup, restore one, or download any list as CSV.
+
+## Put it online on a subdomain
+
+You need a small server (any VPS) and a subdomain, for example `serumah.yourdomain.com`.
+
+1. **DNS:** add an `A` record for `serumah` pointing to the server's IP address.
+2. **Copy the project** to the server (`git clone`, or upload), then create `.env` from `.env.example` and choose a good `ACCESS_CODE`.
+3. **Start it**, either:
+   - Docker: `docker compose up -d --build` (on Linux first run `mkdir -p data && sudo chown 1000:1000 data`)
+   - or Node 20.12+: `npm ci && npm run build`, then `deploy/serumah.service` (systemd) or `npm start`.
+4. **HTTPS and the subdomain:** put a reverse proxy in front. `deploy/Caddyfile` is the shortest (automatic HTTPS). `deploy/nginx.conf` is the nginx version (add HTTPS with `certbot --nginx`). Replace `serumah.example.com` with your name.
+5. Open the subdomain, enter the code, and your data is there. The first person to open an empty server uploads what is in their browser (or the sample data).
+
+The app is served from the root of the subdomain, so no extra path settings are needed. Changing the app name later is only a text change (`index.html`, `src/App.tsx`, `package.json`) plus the logo files in `public/`.
+
+## Moving your existing data
+
+Data from the old version lives in that browser. Open the app where you used it before (for example `http://localhost:5173`, run with `npm run dev`), choose **⋯ → Download backup**, then open the new address, choose **⋯ → Restore from backup** and pick the file. It is saved for the whole group straight away.
+
+## Good to know
+
+- **Privacy:** addresses and coordinates are sent to free OpenStreetMap services (Nominatim for addresses, OSRM for routes) and map tiles come from openstreetmap.org. Nothing else leaves your server. These services are best-effort and have fair-use limits, which is fine for a small group.
+- **Drive times** assume empty roads. Each listing links to Google Maps for rush-hour numbers.
+- **Train routes** use station lines from Wikidata: they show which lines and where to change, never a journey time or fare. Rebuild the station list with `python scripts/build-stations.py` now and then (needs network).
+- Protect the access code like a password: anyone who has it can read and edit everything.
+
+## Commands
+
+`npm run build` build · `npm start` run · `npm test` tests · `npm run lint` lint

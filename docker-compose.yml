@@ -1,0 +1,12 @@
+# docker compose up -d --build
+services:
+  serumah:
+    build: .
+    restart: unless-stopped
+    env_file: .env            # ACCESS_CODE and friends live here, not in the image
+    environment:
+      TRUST_PROXY: "1"        # nginx/Caddy sits in front; see deploy/
+    ports:
+      - "127.0.0.1:3000:3000" # only the reverse proxy can reach it
+    volumes:
+      - ./data:/app/data      # the CSV files. On Linux run once: sudo chown 1000:1000 data

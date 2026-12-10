@@ -1,0 +1,6 @@
+# The easiest option: Caddy gets the HTTPS certificate by itself.
+serumah.example.com {
+  encode gzip
+  request_body { max_size 16MB }
+  reverse_proxy 127.0.0.1:3000
+}
