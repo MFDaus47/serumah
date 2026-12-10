@@ -120,9 +120,40 @@ h2 { @apply text-lg font-semibold; }
 .leaflet-tile-pane { filter: grayscale(.4) contrast(.7) brightness(0.8); }
 .leaflet-tooltip { @apply rounded-lg border-0 px-2 py-1 text-xs font-medium shadow-md; }
 .pin { border-radius: 9999px; border: 2.5px solid #fff; box-shadow: 0 1px 5px #0006; transition: transform .28s cubic-bezier(.34, 1.56, .64, 1), background .2s, box-shadow .2s; }
-.pin-p { width: 20px; height: 20px; background: linear-gradient(135deg, #4148bc, #34bbff); animation: drop .55s cubic-bezier(.34, 1.56, .64, 1) backwards; }
-.pin-hot { transform: scale(1.3); box-shadow: 0 0 0 6px #3c5ac833, 0 2px 8px #0006; }
-.pin-sel { transform: scale(1.5); background: #ffcc00 !important; animation: pulse 1.6s ease-out infinite; }
+/* Listing pins: a house in a teardrop, the shape people already read as "this place" on any map app.
+   The tip (not the centre) sits on the location, so every scale below grows from the tip (transform-origin) and the
+   pin never drifts off its spot. Contrast against the tiles comes from three things, not colour alone: a white
+   outline, a dark drop shadow and size. State is never colour-only either: selected is bigger and pulses, starred
+   gets a ★ badge, rejected gets a ✕ badge and fades. */
+.lpin-wrap { border-radius: 12px; }
+.lpin-wrap:focus-visible { outline: 3px solid var(--color-signal); outline-offset: 2px; }
+.lpin { position: relative; width: 36px; height: 46px; margin: 4px auto 0; transform-origin: 50% 100%;
+  transition: transform .28s cubic-bezier(.34, 1.56, .64, 1), opacity .2s; animation: drop .55s cubic-bezier(.34, 1.56, .64, 1) backwards; }
+.lpin-body { display: block; overflow: visible; filter: drop-shadow(0 2px 2px #0007) drop-shadow(0 0 1px #0009); }
+.lpin-shape { fill: var(--color-signal); stroke: #fff; stroke-width: 2.5; transition: fill .2s; }
+.lpin-house { fill: #fff; transition: fill .2s; }
+/* soft "ground" ellipse under the tip; it becomes the pulsing halo when selected */
+.lpin::after { content: ""; position: absolute; left: 50%; bottom: -3px; width: 14px; height: 6px; margin-left: -7px; border-radius: 50%; background: #0003; z-index: -1; }
+.lpin-badge { position: absolute; top: -5px; right: -7px; display: none; width: 18px; height: 18px; place-items: center; border-radius: 9999px;
+  border: 2px solid #fff; font-size: 10px; font-weight: 800; line-height: 1; box-shadow: 0 1px 3px #0006; }
+.lpin.is-fav .lpin-badge { display: grid; background: #ffcc00; color: var(--color-ink); }
+.lpin.is-fav .lpin-badge::before { content: "★"; }
+.lpin.is-rej { opacity: .75; transform: scale(.85); }
+.lpin.is-rej .lpin-shape { fill: #6b7280; }
+.lpin.is-rej .lpin-badge { display: grid; background: #6b7280; color: #fff; }
+.lpin.is-rej .lpin-badge::before { content: "✕"; }
+.lpin.is-hot { transform: translateY(-3px) scale(1.12); }
+.lpin.is-sel { transform: scale(1.3); opacity: 1; }
+.lpin.is-sel .lpin-shape { fill: #ffcc00; stroke: var(--color-ink); stroke-width: 2; }
+.lpin.is-sel .lpin-house { fill: var(--color-ink); }
+.lpin.is-sel::after { animation: ground 1.6s ease-out infinite; }
+/* Clusters of listings: same house + brand colour so they read as "listings here", with the count. */
+.lpin-cluster { display: flex; width: 48px; height: 48px; align-items: center; justify-content: center; gap: 2px; border-radius: 9999px;
+  background: var(--color-signal); color: #fff; font-size: 15px; font-weight: 800; border: 3px solid #fff;
+  box-shadow: 0 0 0 5px #3c5ac840, 0 2px 6px #0007; animation: pop .4s cubic-bezier(.34, 1.56, .64, 1) backwards; }
+.lpin-cluster svg { fill: currentColor; }
+.lpin-cluster-wrap { border-radius: 9999px; }
+.lpin-cluster-wrap:focus-visible { outline: 3px solid var(--color-ink); outline-offset: 2px; }
 .pin-w { width: 26px; height: 26px; border-radius: 8px; animation: drop .6s cubic-bezier(.34, 1.56, .64, 1) backwards, ring 2.6s ease-out 1s infinite; }
 .stn { display: flex; height: 20px; overflow: hidden; border-radius: 7px; border: 2px solid #fff; font-size: 10px; font-weight: 800; letter-spacing: .02em; color: #fff; box-shadow: 0 1px 4px #0006; animation: pop .4s cubic-bezier(.34, 1.56, .64, 1) backwards; }
 .stn span { display: grid; flex: 1; place-items: center; padding: 0 3px; }
@@ -157,6 +188,7 @@ h2 { @apply text-lg font-semibold; }
 @keyframes pop { 0% { transform: scale(.4); opacity: 0; } 60% { transform: scale(1.25); opacity: 1; } 100% { transform: scale(1); } }
 @keyframes drop { from { transform: translateY(-26px) scale(.3); opacity: 0; } to { transform: none; opacity: 1; } }
 @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(255, 204, 0, .75), 0 2px 8px #0006; } 100% { box-shadow: 0 0 0 20px rgba(255, 204, 0, 0), 0 2px 8px #0006; } }
+@keyframes ground { 0% { box-shadow: 0 0 0 0 rgba(255, 204, 0, .8); } 100% { box-shadow: 0 0 0 14px rgba(255, 204, 0, 0); } }
 @keyframes ring { 0% { box-shadow: 0 0 0 0 #0000, 0 1px 5px #0006; } 20% { box-shadow: 0 0 0 0 #7c3aed66, 0 1px 5px #0006; } 100% { box-shadow: 0 0 0 16px #7c3aed00, 0 1px 5px #0006; } }
 @keyframes grow { from { transform: scaleX(0); } to { transform: none; } }
 @keyframes shimmer { to { background-position: -200% 0; } }
