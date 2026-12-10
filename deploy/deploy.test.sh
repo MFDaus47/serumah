@@ -36,6 +36,7 @@ tag() { sed -n 's/^SERUMAH_TAG=//p' "$work/app/.env"; }
 run() { SSH_ORIGINAL_COMMAND="$1" bash "$here/deploy.sh" >"$work/out" 2>&1; }
 
 # Bad input is rejected before anything is touched.
+# shellcheck disable=SC2016 # '$(id)' is meant literally: an injection attempt that must be rejected
 for bad in "" "$NEW"$'\n' "abc" "${NEW}x" "$NEW; rm -rf /" '$(id)' "${NEW^^}" "$NEW $NEW"; do
   reset; export FAKE_PULL=ok FAKE_BAD_TAG=none
   if run "$bad"; then fail "accepted bad input '$bad'"; fi

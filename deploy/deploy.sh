@@ -110,7 +110,11 @@ if [[ -n "$previous" ]]; then
   log "rolling back to $previous"
   set_tag "$previous"
   docker compose up -d --no-build "$SERVICE"
-  wait_healthy && log "rolled back; $previous is healthy" || log "rollback ALSO unhealthy; check by hand"
+  if wait_healthy; then
+    log "rolled back; $previous is healthy"
+  else
+    log "rollback ALSO unhealthy; check by hand"
+  fi
 else
   log "no previous tag recorded; cannot roll back automatically"
 fi
