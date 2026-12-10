@@ -9,7 +9,9 @@
   --color-ink: #14204a;
   --color-paper: #f4f6ff;
 }
-html { scroll-behavior: smooth; }
+html { scroll-behavior: smooth; -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+/* "manipulation" turns off double-tap-to-zoom on controls, so quick taps (Undo twice, a stepper) never zoom the page */
+button, a, label, select, summary, [role="button"] { touch-action: manipulation; }
 body { @apply font-sans text-ink antialiased; background: linear-gradient(180deg, #eef1ff 0%, #f5f7ff 45%, #f1f8ff 100%) fixed; }
 h1, h2 { font-family: var(--font-display); letter-spacing: -0.02em; }
 h1 { @apply text-3xl font-bold; }
@@ -27,7 +29,7 @@ h2 { @apply text-lg font-semibold; }
 .inp:focus { @apply border-signal; box-shadow: 0 0 0 4px #3c5ac826; outline: none; }
 .card { @apply rounded-[22px] bg-white/80 p-4 backdrop-blur-md; box-shadow: 0 1px 2px #1a24590d, 0 10px 30px -14px #3c4bb44d; }
 .lift { transition: transform .25s cubic-bezier(.2, .8, .2, 1), box-shadow .25s; }
-.lift:hover { transform: translateY(-3px); box-shadow: 0 2px 4px #1a24590d, 0 18px 40px -14px #3c4bb480; }
+@media (hover: hover) { .lift:hover { transform: translateY(-3px); box-shadow: 0 2px 4px #1a24590d, 0 18px 40px -14px #3c4bb480; } }
 .lbl { @apply mb-1 block text-xs font-medium text-ink/55; }
 .th { @apply px-3 py-2 text-left text-xs font-semibold text-ink/55; }
 .td { @apply px-3 py-2.5 text-sm; }
@@ -64,12 +66,53 @@ h2 { @apply text-lg font-semibold; }
 .menu hr { @apply my-1 border-black/5; }
 
 /* ---------- sheets, toasts ---------- */
-.backdrop { animation: fade .2s ease; }
+.backdrop { animation: fade .2s ease; overscroll-behavior: contain; }
 .sheet { animation: sheet .38s cubic-bezier(.2, .9, .25, 1); }
-.toasts { @apply pointer-events-none fixed bottom-5 left-1/2 z-[2500] flex -translate-x-1/2 flex-col items-center gap-2; }
+.toasts { @apply pointer-events-none fixed left-1/2 z-[2500] flex w-max max-w-[calc(100vw-1.5rem)] -translate-x-1/2 flex-col items-center gap-2; bottom: calc(1.25rem + env(safe-area-inset-bottom)); }
 .toast { @apply pointer-events-auto flex items-center gap-3 rounded-full bg-ink/90 py-2 pl-4 pr-2 text-sm text-white shadow-xl backdrop-blur-xl; animation: toast .4s cubic-bezier(.34, 1.4, .64, 1); }
 .toast.warn { background: #b45309e6; }
 .toast button { @apply cursor-pointer rounded-full bg-white/20 px-3 py-1 text-xs font-semibold transition hover:bg-white/30 active:scale-95; }
+
+/* ---------- phone layout ----------
+   Safe areas: with viewport-fit=cover the page runs under the notch and the home indicator, so anything fixed or
+   edge-hugging adds env(safe-area-inset-*) (0 on devices without them, so desktop is unchanged). */
+.safe-top { padding-top: calc(.5rem + env(safe-area-inset-top)); }
+.safe-x { padding-left: max(var(--px, .75rem), env(safe-area-inset-left)); padding-right: max(var(--px, .75rem), env(safe-area-inset-right)); }
+@media (min-width: 40rem) { .safe-x { --px: 1rem; } }
+.sheet-foot { padding-bottom: calc(.75rem + env(safe-area-inset-bottom)); }
+.tabbar { position: fixed; inset: auto 0 0 0; z-index: 1400; display: grid; grid-template-columns: repeat(5, 1fr); padding: 0 max(.25rem, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(.25rem, env(safe-area-inset-left)); background: #ffffffd9; border-top: 1px solid #0000000d; backdrop-filter: blur(20px) saturate(1.6); -webkit-backdrop-filter: blur(20px) saturate(1.6); }
+@media (min-width: 40rem) { .tabbar { display: none; } }
+.tabbar button { display: flex; min-height: 56px; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 10.5px; font-weight: 600; color: #14204a80; cursor: pointer; transition: color .15s; }
+.tabbar button svg { transition: transform .25s cubic-bezier(.34, 1.56, .64, 1); }
+.tabbar button[aria-current="page"] { color: var(--color-signal); }
+.tabbar button[aria-current="page"] svg { transform: translateY(-1px) scale(1.08); }
+.tabbar button:active svg { transform: scale(.9); }
+@media (max-width: 39.99rem) {
+  /* toasts float above the tab bar instead of hiding behind it, and wrap instead of overflowing */
+  .toasts { bottom: calc(4.5rem + env(safe-area-inset-bottom)); }
+  .toast { @apply rounded-2xl; }
+}
+
+/* Touch screens (any size, so iPads too). Desktop with a mouse keeps the compact sizes.
+   44px is the Apple HIG / WCAG 2.5.5 target size. 16px text in fields stops iOS Safari zooming in on focus. */
+@media (pointer: coarse) {
+  .btn { min-height: 44px; }
+  .chip { min-height: 40px; @apply px-3.5 text-sm; }
+  .inp, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea { font-size: 16px; }
+  .inp:not(textarea) { min-height: 44px; }
+  .menu button { @apply py-3; }
+  .star { display: inline-grid; min-width: 44px; min-height: 44px; place-items: center; }
+  .check { min-height: 44px; }
+  input[type="checkbox"] { width: 20px; height: 20px; }
+  .tap { min-height: 36px; min-width: 44px; }
+  .leaflet-touch .leaflet-bar a { width: 44px; height: 44px; line-height: 44px; font-size: 22px; }
+  .leaflet-touch .leaflet-control-attribution { font-size: 10px; }
+  /* body's fixed background repaints on every scroll frame on phones; the fixed .backdrop-art layer already covers it */
+  body { background-attachment: scroll; }
+}
+/* The drifting colour blobs are large, blurred and always moving: pretty on a laptop, but on a phone they keep the
+   GPU busy (battery, heat, janky scrolling). Freeze them on small screens; the look stays the same. */
+@media (max-width: 47.99rem) { .blob { animation: none; will-change: auto; } }
 
 /* ---------- map ---------- */
 .leaflet-container { font-family: inherit; background: #e8ecf8; }

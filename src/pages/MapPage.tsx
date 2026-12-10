@@ -134,7 +134,8 @@ export default function MapPage() {
   }
   const place = (lat: number, lng: number) => { const [k, id] = pick.split(':'); place2(k as 'p' | 'w', id, lat, lng); setPick('') }
   const star = (id: string) => set((s) => ({ properties: s.properties.map((p) => (p.id === id ? { ...p, favourite: !p.favourite } : p)) }))
-  const hover = (id: string, fromMap = false) => { setHot(id); if (fromMap && id) cardEls.current[id]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) }
+  // Only with a real mouse: phones fire a fake mouseover on tap, and scrolling to the card there would yank the map off-screen.
+  const hover = (id: string, fromMap = false) => { setHot(id); if (fromMap && id && matchMedia('(hover: hover)').matches) cardEls.current[id]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) }
 
   // only ask for a spot when the automatic address search cannot do it (no address, an unconfirmed one, or not found)
   const missingW = st.workplaces.filter((w) => w.active && w.lat == null && (!w.address || /confirm/i.test(w.address) || lost.includes(w.name)))
@@ -153,7 +154,7 @@ export default function MapPage() {
         </div>
       </div>
       {p.lat == null ? (
-        <div className="mt-2 text-sm text-ink/60">{p.address ? <span className="shimmer">Looking up this address…</span> : 'No address yet.'} <button className="underline" onClick={(e) => { e.stopPropagation(); setPick('p:' + p.id) }}>Set on map</button></div>
+        <div className="mt-2 text-sm text-ink/60">{p.address ? <span className="shimmer">Looking up this address…</span> : 'No address yet.'} <button className="underline" onClick={(e) => { e.stopPropagation(); setPick('p:' + p.id); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>Set on map</button></div>
       ) : <>
         <div className="mt-3 space-y-2 text-sm">
           {wd.map(({ w, km, drive }) => (
@@ -177,11 +178,11 @@ export default function MapPage() {
 
   return (
     <div className="grid gap-4 lg:grid-cols-[410px_1fr]">
-      <div className="order-2 space-y-3 lg:order-1 lg:h-[calc(100vh-6.5rem)] lg:overflow-y-auto lg:pr-1">
+      <div className="order-2 min-w-0 space-y-3 lg:order-1 lg:h-[calc(100dvh-6.5rem)] lg:overflow-y-auto lg:pr-1">
         <div className="card space-y-2.5 !p-3">
           <div className="flex items-center gap-2">
-            <select className="inp !py-1.5" value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort">{Object.entries(SORTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-            <input className="inp !w-28 !py-1.5" type="number" min={0} placeholder="Max rent" value={maxRent} onChange={(e) => setMaxRent(e.target.value)} aria-label="Maximum rent" />
+            <select className="inp min-w-0 !py-1.5" value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort">{Object.entries(SORTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+            <input className="inp !w-28 !py-1.5" type="number" inputMode="numeric" min={0} placeholder="Max rent" value={maxRent} onChange={(e) => setMaxRent(e.target.value)} aria-label="Maximum rent" />
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button className="chip" aria-pressed={starred} onClick={() => setStarred(!starred)}>★ Starred</button>
@@ -193,20 +194,20 @@ export default function MapPage() {
           <div className="rise space-y-2 rounded-2xl bg-amber-50 p-3 text-sm text-amber-900">
             <b>{missingW.map((w) => w.name).join(', ')}</b> {missingW.length > 1 ? "don't" : "doesn't"} have a location yet.
             {missingW.map((w) => <div key={w.id}><div className="mb-1 font-medium">{w.name}</div><CoordPaste onSet={(lat, lng) => place2('w', w.id, lat, lng)} />
-              <button className="mt-1 text-xs underline" onClick={() => setPick('w:' + w.id)}>or click its spot on the map</button></div>)}
+              <button className="mt-1 py-2 text-xs underline" onClick={() => { setPick('w:' + w.id); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>or tap or click its spot on the map</button></div>)}
           </div>)}
         {!info.length && <div className="rounded-2xl border border-dashed p-6 text-center text-sm text-ink/60">No listings yet. Add one under Listings.</div>}
         {!!info.length && !shown.length && <div className="rounded-2xl border border-dashed p-6 text-center text-sm text-ink/60">Nothing matches these filters.</div>}
         {groups.map(([area, rs]) => (<section key={area}>{area && <h3 className="mb-2 px-1 text-sm font-semibold text-ink/50">{area} <span className="font-normal text-ink/35">{rs.length}</span></h3>}<div className="space-y-2.5">{rs.map((x, i) => card(x, i))}</div></section>))}
       </div>
-      <div className="order-1 lg:sticky lg:top-[4.5rem] lg:order-2 lg:self-start">
+      <div className="order-1 min-w-0 lg:sticky lg:top-[4.5rem] lg:order-2 lg:self-start">
         <div className="mb-2 flex flex-wrap items-center gap-3 text-sm">
-          {pick ? <b className="fade text-indigo-700">Click the map where it is.</b> : <span className="text-ink/55">Drag any pin to correct its location.</span>}
+          {pick ? <b className="fade text-indigo-700">Tap or click the map where it is.</b> : <span className="text-ink/55">Drag any pin to correct its location.</span>}
           {pick && <button className="btn py-0.5" onClick={() => setPick('')}>Cancel</button>}
           <span className="ml-auto"><Switch label="Show every station" checked={allStations} onChange={setAll} /></span>
         </div>
         <div className="relative">
-          <div className="h-[55vh] overflow-hidden rounded-3xl shadow-lg ring-1 ring-black/5 lg:h-[calc(100vh-9.5rem)]" style={{ cursor: pick ? 'crosshair' : undefined }}>
+          <div className="h-[58dvh] min-h-[300px] overflow-hidden rounded-3xl shadow-lg ring-1 ring-black/5 lg:h-[calc(100dvh-9.5rem)]" style={{ cursor: pick ? 'crosshair' : undefined }}>
             <MapContainer center={[3.12, 101.66]} zoom={12} className="h-full w-full">
               <TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> contributors' url="https://tile.openstreetmap.org/{z}/{x}/{y}.png" />
               <View points={points} focus={cur?.here ? [cur.p.lat!, cur.p.lng!] : undefined} />
@@ -239,9 +240,11 @@ function Details({ p, wps, st, leg, onClose }: { p: Property; wps: Workplace[]; 
   const walkTxt = (k: string, straight: number) => { const l = leg(k); return l ? `${metres(l.m)} walk` : `${metres(straight)} straight` }
   const link = safeUrl(p.url)
   return (
-    <div className="rise absolute bottom-3 left-3 right-3 z-[1000] max-h-[66%] overflow-y-auto rounded-3xl bg-white/95 p-4 shadow-2xl backdrop-blur-xl sm:right-auto sm:w-[400px]">
-      <div className="mb-3 flex items-start justify-between gap-2"><div><div className="font-semibold leading-tight">{p.name}</div><div className="text-xs text-ink/60">{p.area || p.address} · {rm0(p.rent)}/mo</div></div>
-        <div className="flex gap-1.5">{link && <a className="btn py-0.5" href={link} target="_blank" rel="noreferrer">Listing ↗</a>}<button className="btn py-0.5" onClick={onClose} aria-label="Close details">✕</button></div></div>
+    // Phones: a panel pinned above the tab bar (like a maps app), so the map stays visible above it and the list can still
+    // scroll behind. From sm up it is the original card floating over the map's corner.
+    <div className="rise fixed inset-x-2 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-[1450] max-h-[45dvh] overflow-y-auto overscroll-contain rounded-3xl bg-white/95 p-4 shadow-2xl ring-1 ring-black/5 backdrop-blur-xl sm:absolute sm:inset-x-auto sm:bottom-3 sm:left-3 sm:z-[1000] sm:max-h-[66%] sm:w-[400px] sm:ring-0">
+      <div className="mb-3 flex items-start justify-between gap-2"><div className="min-w-0"><div className="font-semibold leading-tight">{p.name}</div><div className="text-xs text-ink/60">{p.area || p.address} · {rm0(p.rent)}/mo</div></div>
+        <div className="flex shrink-0 gap-1.5">{link && <a className="btn py-0.5" href={link} target="_blank" rel="noreferrer">Listing ↗</a>}<button className="btn py-0.5" onClick={onClose} aria-label="Close details">✕</button></div></div>
       <div className="space-y-3">
         {wps.map((w, wi) => {
           const d = st.commutes[ckey(p.id, w.id, 'driving')], wk = st.commutes[ckey(p.id, w.id, 'walking')], o = trainRoute(p, w, st.stations)
@@ -256,7 +259,7 @@ function Details({ p, wps, st, leg, onClose }: { p: Property; wps: Workplace[]; 
                 <span className="text-ink/55">Train</span>
                 <span>{o === undefined ? <span className="text-ink/50">no station data</span> : o === null ? <span className="text-ink/60">No train route found within 2 changes of the nearest stations.</span> : <Steps o={o} w={w} walkTxt={walkTxt} />}</span>
               </div>
-              <div className="mt-2 flex gap-3 text-xs"><a className="text-signal hover:underline" href={gmaps(from, to, 'transit')} target="_blank" rel="noreferrer">Transit times in Google Maps ↗</a><a className="text-signal hover:underline" href={gmaps(from, to, 'driving')} target="_blank" rel="noreferrer">Traffic ↗</a></div>
+              <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs [&>a]:py-1"><a className="text-signal hover:underline" href={gmaps(from, to, 'transit')} target="_blank" rel="noreferrer">Transit times in Google Maps ↗</a><a className="text-signal hover:underline" href={gmaps(from, to, 'driving')} target="_blank" rel="noreferrer">Traffic ↗</a></div>
             </div>)
         })}
         {!wps.length && <div className="text-sm text-ink/60">Add workplace locations to see routes.</div>}

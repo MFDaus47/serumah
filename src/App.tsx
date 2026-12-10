@@ -1,19 +1,34 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Provider, useApp } from './store'
 import { inviteLink } from './lib/api'
 import { AutoCtx, useAutomation } from './lib/auto'
-import MapPage from './pages/MapPage'
-import Properties from './pages/Properties'
-import Workplaces from './pages/Workplaces'
-import Tenants from './pages/Tenants'
-import Budget from './pages/Budget'
 import Backdrop from './Backdrop'
 
-const PAGES = { Map: <MapPage />, Listings: <Properties />, Workplaces: <Workplaces />, Housemates: <Tenants />, Costs: <Budget /> }
-type Page = keyof typeof PAGES
-const fromHash = (): Page => { const h = decodeURIComponent(location.hash.slice(1)); return h in PAGES ? (h as Page) : 'Map' }
+// Each page is its own chunk. The lock screen then downloads none of them, and Leaflet (the biggest dependency) is only
+// fetched with the Map page. After unlocking, the rest are fetched in the background so switching tabs stays instant.
+const LOAD = {
+  Map: () => import('./pages/MapPage'),
+  Listings: () => import('./pages/Properties'),
+  Workplaces: () => import('./pages/Workplaces'),
+  Housemates: () => import('./pages/Tenants'),
+  Costs: () => import('./pages/Budget'),
+}
+type Page = keyof typeof LOAD
+const PAGES: Record<Page, ReturnType<typeof lazy>> = { Map: lazy(LOAD.Map), Listings: lazy(LOAD.Listings), Workplaces: lazy(LOAD.Workplaces), Housemates: lazy(LOAD.Housemates), Costs: lazy(LOAD.Costs) }
+const prefetchPages = () => { for (const f of Object.values(LOAD)) f().catch(() => {}) }
 
-const Logo = ({ size = 30 }: { size?: number }) => <img src="/logo.png" width={size} height={size} alt="" className="rounded-[22%]" style={{ boxShadow: "0 1px 2px #1a24591a, 0 4px 14px -4px #3c5ac866" }} />
+/** Small line icons for the phone tab bar (24px grid, drawn with the current text colour). */
+const ICON: Record<Page, ReactNode> = {
+  Map: <><path d="M9 4 3 6.5v13.5l6-2.5 6 2.5 6-2.5V4l-6 2.5z" /><path d="M9 4v13.5M15 6.5V20" /></>,
+  Listings: <><path d="M3 10.5 12 3l9 7.5" /><path d="M5 9v11h14V9" /><path d="M10 20v-6h4v6" /></>,
+  Workplaces: <><rect x="3" y="7" width="18" height="13" rx="2" /><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 13h18" /></>,
+  Housemates: <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20a6.5 6.5 0 0 1 13 0" /><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14a6.5 6.5 0 0 1 3.5 6" /></>,
+  Costs: <><rect x="2.5" y="6" width="19" height="13" rx="2.5" /><path d="M2.5 10h19M16.5 15h1.5" /></>,
+}
+const Icon = ({ p }: { p: Page }) => <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{ICON[p]}</svg>
+const fromHash = (): Page => { const h = decodeURIComponent(location.hash.slice(1)); return h in LOAD ? (h as Page) : 'Map' }
+
+const Logo = ({ size = 30 }: { size?: number }) => <img src="/logo.png" width={size} height={size} alt="" decoding="async" className="rounded-[22%]" style={{ boxShadow: "0 1px 2px #1a24591a, 0 4px 14px -4px #3c5ac866" }} />
 
 function Lock() {
   const { unlock, lockNote } = useApp()
@@ -24,8 +39,8 @@ function Lock() {
     if (m) { setErr(m); setShake((n) => n + 1) }
   }
   return (
-    <div className="grid min-h-screen place-items-center p-6">
-      <form onSubmit={submit} className="rise w-full max-w-md rounded-[32px] bg-white/75 px-8 pb-8 pt-10 text-center shadow-xl ring-1 ring-white backdrop-blur-2xl">
+    <div className="grid min-h-dvh place-items-center p-4 sm:p-6">
+      <form onSubmit={submit} className="rise w-full max-w-md rounded-[32px] bg-white/75 px-6 pb-8 pt-10 sm:px-8 text-center shadow-xl ring-1 ring-white backdrop-blur-2xl">
         <div className="halo mx-auto mb-5 w-fit"><div className="float"><Logo size={92} /></div></div>
         <h1 className="text-3xl">Serumah</h1>
         <p className="mx-auto mt-2 max-w-[28ch] text-[15px] leading-snug text-ink/70">One shared map for finding a home together.</p>
@@ -36,11 +51,11 @@ function Lock() {
         <div key={shake} className={`mt-6 ${shake ? 'shake' : ''}`}>
           <label className="lbl text-left" htmlFor="code">Access code</label>
           <div className="relative">
-            <input id="code" className="inp !py-3 pr-16 text-center text-base tracking-wide" type={show ? 'text' : 'password'} autoFocus placeholder="Type the group's code" value={code} onChange={(e) => { setCode(e.target.value); setErr('') }} autoComplete="current-password" />
-            <button type="button" className="absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer rounded-full px-2.5 py-1 text-xs font-medium text-ink/60 hover:bg-black/5" onClick={() => setShow(!show)} aria-pressed={show}>{show ? 'Hide' : 'Show'}</button>
+            <input id="code" className="inp !py-3 pr-16 text-center text-base tracking-wide" type={show ? 'text' : 'password'} autoFocus enterKeyHint="go" autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="Type the group's code" value={code} onChange={(e) => { setCode(e.target.value); setErr('') }} autoComplete="current-password" />
+            <button type="button" className="tap absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer rounded-full px-3 py-1 text-xs font-medium text-ink/60 hover:bg-black/5" onClick={() => setShow(!show)} aria-pressed={show}>{show ? 'Hide' : 'Show'}</button>
           </div>
         </div>
-        <div className="mt-2 h-4 text-xs text-red-600" role="alert">{err}</div>
+        <div className="mt-2 min-h-4 text-xs text-red-600" role="alert">{err}</div>
         <button className="btn btn-primary mt-2 w-full justify-center py-3 text-base" disabled={!code || busy}>{busy ? 'Checking…' : 'Open Serumah'}</button>
         <p className="mt-5 text-xs leading-relaxed text-ink/55">Got an invite link? Just open it and you are in. Otherwise ask whoever set up your group. This device stays signed in.</p>
       </form>
@@ -54,8 +69,11 @@ function DataMenu() {
   const box = useRef<HTMLDivElement>(null), file = useRef<HTMLInputElement>(null)
   useEffect(() => {
     if (!open) return
-    const h = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
-    window.addEventListener('mousedown', h); return () => window.removeEventListener('mousedown', h)
+    // pointerdown covers mouse, touch and pen in one listener
+    const h = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    window.addEventListener('pointerdown', h); window.addEventListener('keydown', k)
+    return () => { window.removeEventListener('pointerdown', h); window.removeEventListener('keydown', k) }
   }, [open])
   const save = () => {
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([exportJson()], { type: 'application/json' }))
@@ -89,32 +107,49 @@ function Shell() {
   const [page, setPage] = useState<Page>(fromHash)
   const { saveError, undo, canUndo, sync, toasts, dismiss } = useApp()
   const auto = useAutomation(), { status, retry } = auto
-  const go = (p: Page) => { setPage(p); location.hash = p }
+  const go = (p: Page) => { setPage(p); location.hash = p; window.scrollTo({ top: 0 }) }
   useEffect(() => { const h = () => setPage(fromHash()); window.addEventListener('hashchange', h); return () => window.removeEventListener('hashchange', h) }, [])
-  // slide the white pill under the active tab
+  // fetch the other pages once the browser is idle (Safari has no requestIdleCallback, so fall back to a timer)
+  useEffect(() => { const t = setTimeout(() => ('requestIdleCallback' in window ? requestIdleCallback(prefetchPages) : prefetchPages()), 1500); return () => clearTimeout(t) }, [])
+  // slide the white pill under the active tab; re-measure when the nav changes size (rotation, resize, fonts loading)
   const nav = useRef<HTMLElement>(null), [ind, setInd] = useState({ x: 0, w: 0 })
-  useLayoutEffect(() => { const b = nav.current?.querySelector<HTMLElement>('[aria-current="page"]'); if (b) setInd({ x: b.offsetLeft, w: b.offsetWidth }) }, [page])
+  useLayoutEffect(() => {
+    const el = nav.current; if (!el) return
+    const measure = () => { const b = el.querySelector<HTMLElement>('[aria-current="page"]'); if (b) setInd({ x: b.offsetLeft, w: b.offsetWidth }) }
+    measure(); const ro = new ResizeObserver(measure); ro.observe(el); return () => ro.disconnect()
+  }, [page])
   const [dot, label] = SYNC[sync]
+  const Current = PAGES[page]
   return (
-    <div className="enter min-h-screen">
-      <header className="sticky top-0 z-[1500] flex flex-wrap items-center gap-x-5 gap-y-1 border-b border-black/5 bg-white/70 px-4 py-2 backdrop-blur-xl">
-        <div className="flex items-center gap-2 text-[17px] font-semibold tracking-tight text-ink"><Logo size={30} />Serumah</div>
-        <nav ref={nav} className="relative flex gap-0.5 rounded-full bg-black/5 p-0.5" aria-label="Pages">
+    <div className="enter min-h-dvh">
+      <header className="safe-top safe-x sticky top-0 z-[1500] flex items-center gap-x-3 gap-y-1 border-b border-black/5 bg-white/80 px-3 py-2 backdrop-blur-xl sm:flex-wrap sm:gap-x-5 sm:px-4">
+        {/* on a phone a live status message needs the room more than the app name next to its logo */}
+        <div className="flex shrink-0 items-center gap-2 text-[17px] font-semibold tracking-tight text-ink"><Logo size={30} /><span className={status ? 'max-sm:sr-only' : ''}>Serumah</span></div>
+        {/* Tablets and desktops: pill tabs in the header. Phones get the tab bar at the bottom instead (see below). */}
+        <nav ref={nav} className="relative hidden gap-0.5 rounded-full bg-black/5 p-0.5 sm:flex" aria-label="Pages">
           <i className="nav-ind" style={{ transform: `translateX(${ind.x}px)`, width: ind.w }} />
-          {(Object.keys(PAGES) as Page[]).map((n) => <button key={n} onClick={() => go(n)} aria-current={page === n ? 'page' : undefined}
+          {(Object.keys(LOAD) as Page[]).map((n) => <button key={n} onClick={() => go(n)} aria-current={page === n ? 'page' : undefined}
             className={`relative z-10 cursor-pointer rounded-full px-4 py-1 text-sm font-medium transition-colors ${page === n ? '' : 'text-ink/60 hover:text-ink'}`}>{n}</button>)}
         </nav>
-        <div className="ml-auto flex items-center gap-2 text-xs text-ink/60">
-          {status && <span className="fade flex max-w-[34ch] items-center gap-2 truncate sm:max-w-none"><span className="dot animate-pulse bg-signal" /><span className="truncate">{status}</span>{/paused|Couldn't/.test(status) && <button className="btn py-0.5" onClick={retry}>Retry</button>}</span>}
+        <div className="ml-auto flex min-w-0 items-center gap-2 text-xs text-ink/60">
+          {status && <span className="fade flex min-w-0 max-w-[34ch] items-center gap-2 sm:max-w-none"><span className="dot shrink-0 animate-pulse bg-signal" /><span className="truncate" title={status}>{status}</span>{/paused|Couldn't/.test(status) && <button className="btn shrink-0 py-0.5" onClick={retry}>Retry</button>}</span>}
           <span className="hidden items-center gap-1.5 sm:flex" title={label}><span className="dot transition-colors" style={{ background: dot }} />{label}</span>
-          <button className="btn py-1" disabled={!canUndo} onClick={undo} title="Ctrl+Z">↶ Undo</button>
+          <button className="btn shrink-0 py-1" disabled={!canUndo} onClick={undo} title="Undo (Ctrl+Z)" aria-label="Undo">↶<span className="hidden sm:inline"> Undo</span></button>
           <DataMenu />
         </div>
       </header>
-      <main className="mx-auto max-w-[1600px] p-4">
+      <main className="safe-x mx-auto max-w-[1600px] p-3 pb-[calc(5.5rem+env(safe-area-inset-bottom))] sm:p-4">
         {saveError && <div className="mb-3 rounded-xl bg-red-50 p-3 text-sm text-red-700">{saveError}</div>}
-        <AutoCtx.Provider value={auto}><div key={page} className="slide">{PAGES[page]}</div></AutoCtx.Provider>
+        <AutoCtx.Provider value={auto}>
+          <Suspense fallback={<div className="grid h-[50dvh] place-items-center"><div className="float"><Logo size={44} /></div></div>}>
+            <div key={page} className="slide"><Current /></div>
+          </Suspense>
+        </AutoCtx.Provider>
       </main>
+      {/* Phones: a bottom tab bar, where thumbs reach, like native apps. It sits above the home indicator via the safe-area inset. */}
+      <nav className="tabbar" aria-label="Pages">
+        {(Object.keys(LOAD) as Page[]).map((n) => <button key={n} onClick={() => go(n)} aria-current={page === n ? 'page' : undefined}><Icon p={n} /><span>{n}</span></button>)}
+      </nav>
       <div className="toasts" aria-live="polite">
         {toasts.map((t) => <div key={t.id} className={`toast ${t.tone === 'warn' ? 'warn' : ''}`}>{t.text}{t.undo && <button onClick={() => { undo(); dismiss(t.id) }}>Undo</button>}<span className="w-1" /></div>)}
       </div>
@@ -125,7 +160,7 @@ function Shell() {
 function Gate() {
   const { phase } = useApp()
   if (phase === 'locked') return <Lock />
-  if (phase === 'loading') return <div className="grid min-h-screen place-items-center"><div className="float"><Logo size={56} /></div></div>
+  if (phase === 'loading') return <div className="grid min-h-dvh place-items-center"><div className="float"><Logo size={56} /></div></div>
   return <Shell />
 }
 export default function App() { return <Provider><Backdrop /><Gate /></Provider> }

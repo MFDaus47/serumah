@@ -44,7 +44,7 @@ export default function Workplaces() {
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Name"><input className="inp" autoFocus value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
             <Field label="Company"><input className="inp" value={edit.company} onChange={(e) => setEdit({ ...edit, company: e.target.value })} /></Field>
-            <Field label="Address" className="sm:col-span-2"><input className="inp" value={edit.address} onChange={(e) => setEdit({ ...edit, address: e.target.value })} /></Field>
+            <Field label="Address" className="sm:col-span-2"><input className="inp" autoComplete="off" value={edit.address} onChange={(e) => setEdit({ ...edit, address: e.target.value })} /></Field>
             <CoordPaste className="sm:col-span-2" onSet={(lat, lng) => setEdit({ ...edit, lat, lng, geo: 'manual' })} />
             <Field label="Latitude"><Num step={0.00001} value={edit.lat} onChange={(n) => setEdit({ ...edit, lat: n })} /></Field>
             <Field label="Longitude"><Num step={0.00001} value={edit.lng} onChange={(n) => setEdit({ ...edit, lng: n })} /></Field>
@@ -53,7 +53,7 @@ export default function Workplaces() {
               <span className="ml-2 text-ink/55">{err || msg}</span>
             </div>
             <Field label="Working hours (optional)"><input className="inp" value={edit.hours} onChange={(e) => setEdit({ ...edit, hours: e.target.value })} /></Field>
-            <Field label="Marker colour"><input type="color" className="h-9 w-full cursor-pointer rounded-xl" value={edit.color} onChange={(e) => setEdit({ ...edit, color: e.target.value })} /></Field>
+            <Field label="Marker colour"><input type="color" className="h-11 w-full cursor-pointer rounded-xl" value={edit.color} onChange={(e) => setEdit({ ...edit, color: e.target.value })} /></Field>
             <Field label="Notes" className="sm:col-span-2"><input className="inp" value={edit.description} onChange={(e) => setEdit({ ...edit, description: e.target.value })} /></Field>
             <Check label="Show on the map" checked={edit.active} onChange={(b) => setEdit({ ...edit, active: b })} />
             <div className="sm:col-span-2"><span className="lbl">Who works here (saved immediately; a housemate has one workplace)</span>
