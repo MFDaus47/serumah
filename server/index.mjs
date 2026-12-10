@@ -4,7 +4,7 @@ import { readFileSync, existsSync, statSync } from 'node:fs'
 import { join, extname, normalize, resolve, sep } from 'node:path'
 import { timingSafeEqual } from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { TABLES, csvOf, readDb, writeDb } from './db.mjs'
+import { TABLES, csvOf, readDb, readRev, writeDb } from './db.mjs'
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain' }
 const MAX_BODY = 15 * 1024 * 1024
@@ -25,8 +25,21 @@ export function checkState(s) {
   return ''
 }
 
-export function createApp({ dataDir, accessCode = '', distDir, trustProxy = false }) {
+// Lets at most `max` tasks run at once; the rest wait in line (first come, first served).
+// Memory cannot be throttled the way CPU can, so a burst of big saves would otherwise all sit in memory together.
+// Queueing them turns that burst into waiting time instead of an out-of-memory crash.
+export function gate(max) {
+  let busy = 0; const line = []
+  return async (task) => {
+    if (busy < max) busy++
+    else await new Promise((go) => line.push(go)) // the finishing task hands its slot straight to us
+    try { return await task() } finally { const next = line.shift(); if (next) next(); else busy-- }
+  }
+}
+
+export function createApp({ dataDir, accessCode = '', distDir, trustProxy = false, heavyAtOnce = 2 }) {
   const fails = new Map() // ip -> { n, until }
+  const heavy = gate(heavyAtOnce) // requests that load or store the whole state (photos included)
   const json = (res, code, body, extra = {}) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...extra }); res.end(JSON.stringify(body)) }
   const readBody = (req) => new Promise((ok, no) => {
     let n = 0; const chunks = []
@@ -47,16 +60,20 @@ export function createApp({ dataDir, accessCode = '', distDir, trustProxy = fals
   async function api(req, res, url) {
     if (url.pathname === '/api/health') return json(res, 200, { ok: true, locked: !!accessCode })
     if (!authed(req, res)) return
+    if (url.pathname === '/api/rev' && req.method === 'GET') return json(res, 200, { rev: readRev(dataDir) }) // polled often, so keep it cheap
+    return heavy(() => data(req, res, url))
+  }
+
+  async function data(req, res, url) {
     if (url.pathname === '/api/state' && req.method === 'GET') {
       const db = readDb(dataDir)
       return db ? json(res, 200, { rev: db.rev, state: db.state }) : json(res, 200, { rev: 0, state: null })
     }
-    if (url.pathname === '/api/rev' && req.method === 'GET') return json(res, 200, { rev: readDb(dataDir)?.rev ?? 0 })
     if (url.pathname === '/api/state' && req.method === 'PUT') {
       let body
       try { body = JSON.parse(await readBody(req)) } catch (e) { return json(res, e.code === 413 ? 413 : 400, { error: e.code === 413 ? 'Too big (photos?)' : 'Bad JSON' }) }
       const bad = checkState(body.state); if (bad) return json(res, 400, { error: bad })
-      const cur = readDb(dataDir)?.rev ?? 0
+      const cur = readRev(dataDir)
       if (body.rev !== cur) return json(res, 409, { error: 'Someone else saved first', rev: cur })
       writeDb(dataDir, cur + 1, body.state)
       return json(res, 200, { rev: cur + 1 })

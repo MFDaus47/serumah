@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createApp } from './index.mjs'
+import { createApp, gate } from './index.mjs'
 import { fromCsv, parseCsv, toCsv } from './csv.mjs'
 import { TABLES } from './db.mjs'
 
@@ -38,6 +38,20 @@ describe('csv', () => {
   })
 })
 
+describe('gate', () => {
+  it('never runs more than the limit at once, and runs everyone in the end', async () => {
+    const g = gate(2); let now = 0, most = 0
+    const task = (i) => g(async () => { now++; most = Math.max(most, now); await new Promise((r) => setTimeout(r, 5)); now--; return i })
+    expect(await Promise.all([0, 1, 2, 3, 4, 5].map(task))).toEqual([0, 1, 2, 3, 4, 5])
+    expect(most).toBe(2)
+  })
+  it('frees the slot when a task throws', async () => {
+    const g = gate(1)
+    await expect(g(async () => { throw new Error('boom') })).rejects.toThrow('boom')
+    expect(await g(async () => 'next')).toBe('next')
+  })
+})
+
 describe('server', () => {
   let dir, dist, srv, base
   beforeAll(async () => {
@@ -56,8 +70,10 @@ describe('server', () => {
   })
   it('starts empty, saves, and reads back what it saved', async () => {
     expect((await (await call('/api/state')).json())).toEqual({ rev: 0, state: null })
+    expect((await (await call('/api/rev')).json())).toEqual({ rev: 0 })
     const put = await call('/api/state', { method: 'PUT', body: JSON.stringify({ rev: 0, state: state() }) })
     expect(await put.json()).toEqual({ rev: 1 })
+    expect((await (await call('/api/rev')).json())).toEqual({ rev: 1 })
     const got = await (await call('/api/state')).json()
     expect(got.rev).toBe(1)
     expect(got.state.tenants[0]).toEqual(state().tenants[0])
