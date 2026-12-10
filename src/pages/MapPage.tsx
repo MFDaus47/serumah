@@ -208,7 +208,7 @@ export default function MapPage() {
         <div className="relative">
           <div className="h-[55vh] overflow-hidden rounded-3xl shadow-lg ring-1 ring-black/5 lg:h-[calc(100vh-9.5rem)]" style={{ cursor: pick ? 'crosshair' : undefined }}>
             <MapContainer center={[3.12, 101.66]} zoom={12} className="h-full w-full">
-              <TileLayer attribution="&copy; OpenStreetMap contributors" url="https://tile.openstreetmap.org/{z}/{x}/{y}.png" />
+              <TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> contributors' url="https://tile.openstreetmap.org/{z}/{x}/{y}.png" />
               <View points={points} focus={cur?.here ? [cur.p.lat!, cur.p.lng!] : undefined} />
               {pick && <Picker on={place} />}
               {cur?.here && cur.near.map(({ s }) => { const l = line('s' + s.id); return l ? <Drawn key={sig + 's' + s.id} positions={l} color={KINDS[s.kind]} weight={4} opacity={0.85} /> : <Polyline key={'f' + s.id} positions={[[cur.p.lat!, cur.p.lng!], [s.lat, s.lng]]} pathOptions={{ color: KINDS[s.kind], weight: 2, opacity: 0.4, dashArray: '3 6' }} /> })}
