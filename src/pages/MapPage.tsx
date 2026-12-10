@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { MapContainer, TileLayer, Marker, Popup, Polyline, Tooltip, useMap, useMapEvents } from 'react-leaflet'
+import { MapContainer, TileLayer, Marker, Pane, Popup, Polyline, Tooltip, useMap, useMapEvents } from 'react-leaflet'
 import MarkerClusterGroup from 'react-leaflet-cluster'
 import L from 'leaflet'
 import 'react-leaflet-cluster/dist/assets/MarkerCluster.css'
@@ -9,12 +9,15 @@ import { useAuto } from '../lib/auto'
 import { Count, CoordPaste, Switch, Tags } from '../ui'
 import { ckey, costOf, driveTone, haversine, headcount, metres, mins, nearestStations, rm0, safeUrl, trainRoute, type TrainRoute } from '../lib/calc'
 import { KINDS, LINE_KIND, TAG, route } from '../lib/geo'
+import { HOUSE_PATH, PIN_BOX, listingClusterHtml, listingPinHtml, paintPin, pinView } from '../lib/pins'
 import type { AppState, Property, Station, Workplace } from '../types'
 
 // Icons are created once and never swapped, so their drop-in animation plays only when a pin first appears.
 const icons = new Map<string, L.DivIcon>()
 const cached = (k: string, make: () => L.DivIcon) => { let i = icons.get(k); if (!i) { i = make(); icons.set(k, i) } return i }
-const propIcon = () => cached('p', () => L.divIcon({ className: '', iconSize: [20, 20], iconAnchor: [10, 10], html: '<div class="pin pin-p"></div>' }))
+const propIcon = () => cached('p', () => L.divIcon({ className: 'lpin-wrap', iconSize: PIN_BOX.size, iconAnchor: PIN_BOX.anchor, tooltipAnchor: PIN_BOX.tooltip, html: listingPinHtml() }))
+// Cluster icons depend on the count, so they are made per cluster (cheap: a few per zoom level).
+const clusterIcon = (c: { getChildCount(): number }) => L.divIcon({ className: 'lpin-cluster-wrap', iconSize: [48, 48], html: listingClusterHtml(c.getChildCount()) })
 const workIcon = (c: string) => cached('w' + c, () => L.divIcon({ className: '', iconSize: [26, 26], iconAnchor: [13, 13], html: `<div class="pin pin-w" style="background:${c}"></div>` }))
 const stationIcon = (s: Station) => {
   const ks = s.kinds?.length ? s.kinds : [s.kind]
@@ -43,21 +46,28 @@ function Picker({ on }: { on: (lat: number, lng: number) => void }) { useMapEven
 function View({ points, focus }: { points: [number, number][]; focus?: [number, number] }) {
   const map = useMap()
   useEffect(() => { if (points.length) map.fitBounds(L.latLngBounds(points), { padding: [50, 50], maxZoom: 15 }) }, [points.length]) // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (focus) map.flyTo(focus, Math.max(map.getZoom(), 14), { duration: 0.7 }) }, [focus?.[0], focus?.[1]]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!focus) return
+    const z = Math.max(map.getZoom(), 14)
+    // On phones the details panel covers the bottom of the map, so aim the selected pin at the upper quarter instead
+    // of the centre (same breakpoint as the panel in Details). Done in pixels at the target zoom, then turned back into a place.
+    const phone = matchMedia('(max-width: 39.99rem)').matches
+    const c = phone ? map.unproject(map.project(focus, z).add([0, map.getSize().y * 0.25]), z) : focus
+    map.flyTo(c, z, { duration: 0.7 })
+  }, [focus?.[0], focus?.[1]]) // eslint-disable-line react-hooks/exhaustive-deps
   return null
 }
 
-/** A listing pin. Selected/hover looks are CSS classes on the pin, so they animate smoothly instead of redrawing it. */
+/** A listing pin. State (selected, hovered, starred, rejected) is CSS classes on the pin, so it animates instead of redrawing.
+ *  It is painted after every render and again on 'add', because a pin leaving a cluster gets a brand-new element. */
 function PropMarker({ p, selected, hot, onClick, onHover, onDrag }: { p: Property; selected: boolean; hot: boolean; onClick: () => void; onHover: (on: boolean) => void; onDrag: (lat: number, lng: number) => void }) {
   const ref = useRef<L.Marker>(null)
-  useEffect(() => {
-    const el = ref.current?.getElement()?.firstElementChild
-    el?.classList.toggle('pin-sel', selected); el?.classList.toggle('pin-hot', hot && !selected)
-  })
+  const paint = () => { const el = ref.current?.getElement(); if (el) paintPin(el, pinView(p, selected, hot)) }
+  useEffect(paint)
   return (
     <Marker ref={ref} draggable position={[p.lat!, p.lng!]} icon={propIcon()} zIndexOffset={selected ? 1000 : hot ? 500 : 0}
-      eventHandlers={{ click: onClick, mouseover: () => onHover(true), mouseout: () => onHover(false), dragend: (e) => { const { lat, lng } = (e.target as L.Marker).getLatLng(); onDrag(lat, lng) } }}>
-      <Tooltip direction="top" offset={[0, -12]}>{p.name}</Tooltip>
+      eventHandlers={{ add: paint, click: onClick, mouseover: () => onHover(true), mouseout: () => onHover(false), dragend: (e) => { const { lat, lng } = (e.target as L.Marker).getLatLng(); onDrag(lat, lng) } }}>
+      <Tooltip direction="top">{p.name}</Tooltip>
     </Marker>
   )
 }
@@ -133,6 +143,7 @@ export default function MapPage() {
     toast('Pin moved', { undo: true })
   }
   const place = (lat: number, lng: number) => { const [k, id] = pick.split(':'); place2(k as 'p' | 'w', id, lat, lng); setPick('') }
+  const propMarker = (p: Property) => <PropMarker key={p.id} p={p} selected={sel === p.id} hot={hot === p.id} onClick={() => setSel(p.id)} onHover={(on) => hover(on ? p.id : '', true)} onDrag={(lat, lng) => place2('p', p.id, lat, lng)} />
   const star = (id: string) => set((s) => ({ properties: s.properties.map((p) => (p.id === id ? { ...p, favourite: !p.favourite } : p)) }))
   // Only with a real mouse: phones fire a fake mouseover on tap, and scrolling to the card there would yank the map off-screen.
   const hover = (id: string, fromMap = false) => { setHot(id); if (fromMap && id && matchMedia('(hover: hover)').matches) cardEls.current[id]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) }
@@ -221,13 +232,22 @@ export default function MapPage() {
                 <Marker key={w.id} draggable position={[w.lat!, w.lng!]} icon={workIcon(w.color)} zIndexOffset={800} eventHandlers={{ dragend: (e) => { const { lat, lng } = (e.target as L.Marker).getLatLng(); place2('w', w.id, lat, lng) } }}>
                   <Tooltip permanent direction="top" offset={[0, -14]}>{w.name}</Tooltip>
                   <Popup><b>{w.name}</b><br />{w.company}<br /><span className="text-xs">{w.address}</span>{w.geo === 'auto' && <div className="text-xs text-amber-700">Found from the address. Drag if wrong.</div>}</Popup></Marker>))}
-              {shown.filter((r) => r.here).map(({ p }) => <PropMarker key={p.id} p={p} selected={sel === p.id} hot={hot === p.id} onClick={() => setSel(p.id)} onHover={(on) => hover(on ? p.id : '', true)} onDrag={(lat, lng) => place2('p', p.id, lat, lng)} />)}
+              {/* Listings are what you are choosing between, so they get their own layer above stations and workplaces
+                  (Leaflet's marker pane is z-index 600, tooltips 650). Listings that would overlap merge into one numbered
+                  house; clicking it zooms in, and pins at the exact same spot fan out. The selected listing stays outside
+                  the group so it can never hide inside a cluster. */}
+              <Pane name="listings" style={{ zIndex: 620 }}>
+                <MarkerClusterGroup clusterPane="listings" maxClusterRadius={40} showCoverageOnHover={false} spiderfyOnMaxZoom iconCreateFunction={clusterIcon}>
+                  {shown.filter((r) => r.here && r.p.id !== sel).map(({ p }) => propMarker(p))}
+                </MarkerClusterGroup>
+                {cur?.here && shown.includes(cur) && propMarker(cur.p)}
+              </Pane>
             </MapContainer>
           </div>
           {cur?.here && <div key={cur.p.id}><Details p={cur.p} wps={wps} st={st} leg={leg} onClose={() => setSel('')} /></div>}
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-ink/70">
-          {Object.entries(KINDS).filter(([k]) => k !== 'Other').map(([k, c]) => <span key={k} className="flex items-center gap-1"><span className="rounded px-1 text-[9px] font-extrabold text-white" style={{ background: c }}>{TAG[k as keyof typeof TAG]}</span>{k}</span>)}<span>■ workplace</span><span><span style={{ color: '#3c5ac8' }}>●</span> listing</span>
+          {Object.entries(KINDS).filter(([k]) => k !== 'Other').map(([k, c]) => <span key={k} className="flex items-center gap-1"><span className="rounded px-1 text-[9px] font-extrabold text-white" style={{ background: c }}>{TAG[k as keyof typeof TAG]}</span>{k}</span>)}<span>■ workplace</span><span className="flex items-center gap-1"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" className="fill-signal"><path d={HOUSE_PATH} /></svg>listing</span>
           <span className="ml-auto">Stations: Wikidata snapshot, may miss new stations.</span>
         </div>
       </div>
