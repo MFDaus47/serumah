@@ -1,0 +1,12 @@
+# Opens PRs when the pinned GitHub Actions (and the Docker base image) have new versions,
+# so pinning to a SHA doesn't mean silently falling behind on security fixes.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
