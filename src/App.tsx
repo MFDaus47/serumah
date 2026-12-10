@@ -118,11 +118,19 @@ function Shell() {
     const measure = () => { const b = el.querySelector<HTMLElement>('[aria-current="page"]'); if (b) setInd({ x: b.offsetLeft, w: b.offsetWidth }) }
     measure(); const ro = new ResizeObserver(measure); ro.observe(el); return () => ro.disconnect()
   }, [page])
+  // Publish the header's height as --hdr so the full-screen phone map can start right under it (it changes when a long
+  // status line wraps or the device rotates, hence the observer rather than a hard-coded number).
+  const hdr = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    const el = hdr.current; if (!el) return
+    const ro = new ResizeObserver(() => document.documentElement.style.setProperty('--hdr', `${el.offsetHeight}px`)); ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
   const [dot, label] = SYNC[sync]
   const Current = PAGES[page]
   return (
     <div className="enter min-h-dvh">
-      <header className="safe-top safe-x sticky top-0 z-[1500] flex items-center gap-x-3 gap-y-1 border-b border-black/5 bg-white/80 px-3 py-2 backdrop-blur-xl sm:flex-wrap sm:gap-x-5 sm:px-4">
+      <header ref={hdr} className="safe-top safe-x sticky top-0 z-[1500] flex items-center gap-x-3 gap-y-1 border-b border-black/5 bg-white/80 px-3 py-2 backdrop-blur-xl sm:flex-wrap sm:gap-x-5 sm:px-4">
         {/* on a phone a live status message needs the room more than the app name next to its logo */}
         <div className="flex shrink-0 items-center gap-2 text-[17px] font-semibold tracking-tight text-ink"><Logo size={30} /><span className={status ? 'max-sm:sr-only' : ''}>Serumah</span></div>
         {/* Tablets and desktops: pill tabs in the header. Phones get the tab bar at the bottom instead (see below). */}
