@@ -38,14 +38,14 @@ export default function Budget() {
   return (
     <div>
       <Title sub="What a place costs each of you. Everything is split equally.">Costs</Title>
-      <div className="card mb-5 grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="card mb-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <Field label="Allowance / person (RM)"><Num value={s.allowance} onChange={(v) => setS({ allowance: v ?? 0 })} /></Field>
         <Field label="Stay starts"><input className="inp" type="date" value={s.start} onChange={(e) => setS({ start: e.target.value })} /></Field>
         <Field label="Stay ends"><input className="inp" type="date" value={s.end} onChange={(e) => setS({ end: e.target.value })} /></Field>
         <Field label="Utilities (RM/mo)"><Num value={s.utilities} onChange={(v) => setS({ utilities: v ?? 0 })} /></Field>
         <Field label="Internet (RM/mo)"><Num value={s.internet} onChange={(v) => setS({ internet: v ?? 0 })} /></Field>
         <Field label="People (blank = auto)"><Num value={s.headcount ?? undefined} onChange={(v) => setS({ headcount: v ? Math.max(1, Math.floor(v)) : null })} /></Field>
-        <div className="text-sm text-ink/55 sm:col-span-3 lg:col-span-6">{months > 0 ? `${months.toFixed(1)} months` : <b className="text-red-600">The end date is before the start date.</b>} · splitting by {n}</div>
+        <div className="col-span-2 text-sm text-ink/55 sm:col-span-3 lg:col-span-6">{months > 0 ? `${months.toFixed(1)} months` : <b className="text-red-600">The end date is before the start date.</b>} · splitting by {n}</div>
       </div>
 
       <div className="card mb-5">
@@ -68,7 +68,7 @@ export default function Budget() {
       <h2 className="mb-2">Whole unit vs a private room</h2>
       <div className="card mb-5">
         <div className="mb-1 text-sm text-ink/55">Quote for one private room in a shared flat (per person):</div>
-        <div className="grid gap-3 sm:grid-cols-5">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
           <Field label="Room rent"><Num value={b.rent} onChange={(v) => upB('rent', v)} /></Field><Field label="Utilities share"><Num value={b.utilities} onChange={(v) => upB('utilities', v)} /></Field>
           <Field label="Internet share"><Num value={b.internet} onChange={(v) => upB('internet', v)} /></Field><Field label="Deposit"><Num value={b.deposit} onChange={(v) => upB('deposit', v)} /></Field>
           <Field label="Advance rental"><Num value={b.advance} onChange={(v) => upB('advance', v)} /></Field></div>
@@ -88,8 +88,8 @@ export default function Budget() {
               <td className="td tabular-nums">{rm(x.total)}</td><td className="td tabular-nums">{rm(x.moveInPerTenant)}</td>
               <td className="td"><button className="btn" onClick={() => setS({ headcount: c })}>Use</button></td></tr>) })}</tbody></table></div>)}
       <div className="mt-4 flex flex-wrap items-center gap-2 text-sm"><b>Saved scenarios:</b>
-        {st.scenarios.map((x) => <span key={x.id} className="chip">{x.name} ({x.headcount}) <button onClick={() => setS({ headcount: x.headcount })} className="text-signal">use</button> <button className="text-red-600" aria-label={`Delete ${x.name}`} onClick={() => set((z) => ({ scenarios: z.scenarios.filter((y) => y.id !== x.id) }))}>✕</button></span>)}
-        <input className="inp !w-40" placeholder="name" value={name} onChange={(e) => setName(e.target.value)} />
+        {st.scenarios.map((x) => <span key={x.id} className="chip">{x.name} ({x.headcount}) <button onClick={() => setS({ headcount: x.headcount })} className="tap -my-2 px-1 text-signal">use</button> <button className="tap -my-2 px-1 text-red-600" aria-label={`Delete ${x.name}`} onClick={() => set((z) => ({ scenarios: z.scenarios.filter((y) => y.id !== x.id) }))}>✕</button></span>)}
+        <input className="inp !w-40" placeholder="name" enterKeyHint="done" aria-label="Scenario name" value={name} onChange={(e) => setName(e.target.value)} />
         <button className="btn" onClick={() => { set((z) => ({ scenarios: [...z.scenarios, { id: uid(), name: name || `${n} people`, headcount: n }] })); setName('') }}>Save current ({n})</button></div>
     </div>
   )

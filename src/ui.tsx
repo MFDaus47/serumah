@@ -13,19 +13,20 @@ export function Num({ value, onChange, ...r }: { value: number | undefined; onCh
   const [t, setT] = useState(value == null ? '' : String(value))
   useEffect(() => { setT((p) => ((p === '' ? !value : +p === value) ? p : String(value ?? ''))) }, [value])
   return (
-    <input className="inp" type="number" placeholder={r.step ? '' : '0'} {...r} value={t}
+    // inputMode="decimal" asks phones for the number pad with a decimal point instead of the full keyboard
+    <input className="inp" type="number" inputMode="decimal" enterKeyHint="next" placeholder={r.step ? '' : '0'} {...r} value={t}
       onFocus={(e) => e.target.select()} onWheel={(e) => e.currentTarget.blur()}
       onChange={(e) => { setT(e.target.value); onChange(e.target.value === '' ? undefined : +e.target.value) }} />
   )
 }
 
 export const Check = ({ label, checked, onChange }: { label: string; checked: boolean; onChange: (b: boolean) => void }) => (
-  <label className="flex cursor-pointer items-center gap-2 text-sm"><input type="checkbox" className="accent-[#3c5ac8]" checked={checked} onChange={(e) => onChange(e.target.checked)} />{label}</label>
+  <label className="check flex cursor-pointer items-center gap-2 text-sm"><input type="checkbox" className="accent-[#3c5ac8]" checked={checked} onChange={(e) => onChange(e.target.checked)} />{label}</label>
 )
 
 /** iOS-style switch. */
 export const Switch = ({ label, checked, onChange }: { label: string; checked: boolean; onChange: (b: boolean) => void }) => (
-  <label className="flex cursor-pointer items-center gap-2 text-sm text-ink/70 select-none">
+  <label className="check flex cursor-pointer items-center gap-2 text-sm text-ink/70 select-none">
     <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)} className={`sw ${checked ? 'on' : ''}`}><i /></button>{label}
   </label>
 )
@@ -75,12 +76,16 @@ export const Avatar = ({ name, size = 36 }: { name: string; size?: number }) => 
 /** Bottom sheet on phones, centred card on desktop. Esc and the dark backdrop close it. */
 export function Modal({ title, onClose, children, footer, sticky }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; sticky?: boolean }) {
   useEffect(() => { const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose(); window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k) }, [onClose])
+  // Stop the page behind the sheet from scrolling while it is open (on phones a swipe would otherwise move both).
+  useEffect(() => { const h = document.documentElement, was = h.style.overflow; h.style.overflow = 'hidden'; return () => { h.style.overflow = was } }, [])
   return (
     <div className="backdrop fixed inset-0 z-[2000] flex items-end justify-center bg-black/35 backdrop-blur-sm sm:items-center sm:p-6" onMouseDown={(e) => !sticky && e.target === e.currentTarget && onClose()}>
-      <div className="sheet flex max-h-[92vh] w-full max-w-3xl flex-col rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl" role="dialog" aria-label={title}>
-        <div className="flex items-center justify-between px-6 pb-2 pt-5"><h2>{title}</h2><button className="btn !px-2.5" onClick={onClose} aria-label="Close">✕</button></div>
-        <div className="overflow-y-auto px-6 pb-4 pt-2">{children}</div>
-        {footer && <div className="flex justify-end gap-2 border-t border-black/5 px-6 py-3">{footer}</div>}
+      {/* dvh, not vh: on phones 100vh is taller than the visible area while the address bar shows, which pushed the footer off-screen */}
+      <div className="sheet flex max-h-[92dvh] w-full max-w-3xl flex-col rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl" role="dialog" aria-modal="true" aria-label={title}>
+        <div className="mx-auto mt-2 h-1.5 w-10 shrink-0 rounded-full bg-black/15 sm:hidden" aria-hidden />
+        <div className="flex items-center justify-between gap-3 px-4 pb-2 pt-3 sm:px-6 sm:pt-5"><h2>{title}</h2><button className="btn shrink-0 !px-3" onClick={onClose} aria-label="Close">✕</button></div>
+        <div className="overflow-y-auto overscroll-contain px-4 pb-4 pt-2 sm:px-6">{children}</div>
+        {footer && <div className="sheet-foot flex justify-end gap-2 border-t border-black/5 px-4 pt-3 max-sm:[&>.btn]:flex-1 max-sm:[&>.btn]:justify-center sm:px-6">{footer}</div>}
       </div>
     </div>
   )
@@ -101,7 +106,7 @@ export function CoordPaste({ onSet, className = '' }: { onSet: (lat: number, lng
     <div className={className}>
       <span className="lbl">Paste coordinates or a Google Maps link</span>
       <div className="flex gap-2">
-        <input className="inp" placeholder="3.092228, 101.544640" value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && go()} />
+        <input className="inp" placeholder="3.092228, 101.544640" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="done" value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && go()} />
         <button className="btn" disabled={!c} onClick={go}>Use</button>
       </div>
       {v && !c && <div className="mt-1 text-xs text-red-600">Expected two numbers like 3.0922, 101.5446, or a link with them in it. (Short maps.app.goo.gl links hide the numbers; open the link first.)</div>}

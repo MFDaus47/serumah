@@ -29,7 +29,7 @@ export default function Properties() {
   const { st, set, toast } = useApp()
   const [edit, setEdit] = useState<Property | null>(null)
   const [q, setQ] = useState(''); const [stat, setStat] = useState('')
-  const { busy, err, run } = useBusy(); const [msg, setMsg] = useState('')
+  const { busy, err, run } = useBusy(); const [msg, setMsg] = useState(''); const [photoBusy, setPhotoBusy] = useState(false)
   const n = headcount(st.tenants, st.settings)
   const upd = (id: string, p: Partial<Property>) => set((s) => ({ properties: s.properties.map((x) => (x.id === id ? { ...x, ...p, updatedAt: new Date().toISOString() } : x)) }))
   const save = () => {
@@ -60,17 +60,18 @@ export default function Properties() {
       <Title sub={`${st.properties.length} saved · splitting by ${n}`} right={<>
         {demoCount > 0 && <button className="btn btn-danger" onClick={() => { set((s) => ({ properties: s.properties.filter((p) => !p.demo) })); toast(`Removed ${demoCount} sample listings`, { undo: true }) }}>Delete {demoCount} sample</button>}
         <button className="btn btn-primary" onClick={() => { setEdit(blank()); setMsg('') }}>+ Add property</button></>}>Listings</Title>
-      <div className="mb-4 flex flex-wrap gap-2"><input className="inp max-w-xs" placeholder="Search…" value={q} onChange={(e) => setQ(e.target.value)} />
-        <select className="inp max-w-[11rem]" value={stat} onChange={(e) => setStat(e.target.value)}><option value="">All statuses</option>{PROP_STATUSES.map((s) => <option key={s}>{s}</option>)}</select></div>
+      <div className="mb-4 flex flex-wrap gap-2"><input className="inp min-w-0 flex-1 sm:max-w-xs" type="search" enterKeyHint="search" aria-label="Search listings" placeholder="Search…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <select className="inp !w-auto max-w-[11rem]" aria-label="Status" value={stat} onChange={(e) => setStat(e.target.value)}><option value="">All statuses</option>{PROP_STATUSES.map((s) => <option key={s}>{s}</option>)}</select></div>
       {!list.length && <Empty icon="🔑">{st.properties.length ? 'Nothing matches that search.' : 'No properties yet. Add a listing by hand: nothing is scraped from other sites.'}</Empty>}
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {list.map((p, i) => {
           const c = costOf(p, st.settings, n), ns = nearestStations(p, st.stations, 1)[0], link = safeUrl(p.url)
           return (
             <div key={p.id} className={`card lift rise overflow-hidden !p-0 ${p.status === 'Rejected' ? 'opacity-60' : ''}`} style={{ animationDelay: `${Math.min(i, 9) * 50}ms` }}>
-              <div className="relative h-28 bg-cover bg-center" style={p.photos[0] ? { backgroundImage: `url(${JSON.stringify(p.photos[0])})` } : { background: `linear-gradient(135deg, hsl(${195 + (hue(p.area || p.name) % 50)} 85% 62%), hsl(${230 + (hue(p.area || p.name) % 50)} 65% 50%))` }}>
-                {!p.photos[0] && <div className="absolute inset-0 grid place-items-center text-4xl opacity-30">🏢</div>}
-                <button className={`star absolute right-3 top-3 grid h-8 w-8 place-items-center rounded-full bg-white/90 shadow ${p.favourite ? 'on' : ''}`} aria-label="Star" onClick={() => upd(p.id, { favourite: !p.favourite })}>{p.favourite ? '★' : '☆'}</button>
+              <div className="relative h-28" style={p.photos[0] ? undefined : { background: `linear-gradient(135deg, hsl(${195 + (hue(p.area || p.name) % 50)} 85% 62%), hsl(${230 + (hue(p.area || p.name) % 50)} 65% 50%))` }}>
+                {/* a real <img> (not a CSS background) so the browser can skip off-screen photos until you scroll to them */}
+                {p.photos[0] ? <img src={p.photos[0]} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover" /> : <div className="absolute inset-0 grid place-items-center text-4xl opacity-30">🏢</div>}
+                <button className={`star absolute right-2 top-2 grid h-10 w-10 place-items-center rounded-full bg-white/90 shadow ${p.favourite ? 'on' : ''}`} aria-label={p.favourite ? 'Remove star' : 'Star this listing'} onClick={() => upd(p.id, { favourite: !p.favourite })}>{p.favourite ? '★' : '☆'}</button>
                 {p.demo && <span className="absolute left-3 top-3"><Badge tone="amber">Sample</Badge></span>}
               </div>
               <div className="space-y-1 p-4">
@@ -100,7 +101,7 @@ export default function Properties() {
             <Section>Where</Section>
             <Field label="Name" className="sm:col-span-2"><input className="inp" autoFocus value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
             <Field label="Area (auto from location)"><input className="inp" value={edit.area} onChange={(e) => setEdit({ ...edit, area: e.target.value, areaAuto: false })} /></Field>
-            <Field label="Full address" className="sm:col-span-3"><input className="inp" value={edit.address} onChange={(e) => setEdit({ ...edit, address: e.target.value })} /></Field>
+            <Field label="Full address" className="sm:col-span-3"><input className="inp" autoComplete="off" value={edit.address} onChange={(e) => setEdit({ ...edit, address: e.target.value })} /></Field>
             <CoordPaste className="sm:col-span-3" onSet={(lat, lng) => setEdit({ ...edit, lat, lng, geo: 'manual' })} />
             <Field label="Latitude"><Num step={0.00001} value={edit.lat} onChange={(n) => setEdit({ ...edit, lat: n })} /></Field>
             <Field label="Longitude"><Num step={0.00001} value={edit.lng} onChange={(n) => setEdit({ ...edit, lng: n })} /></Field>
@@ -126,14 +127,24 @@ export default function Properties() {
             <Field label="Furnishing"><select className="inp" value={edit.furnishing} onChange={(e) => setEdit({ ...edit, furnishing: e.target.value as Furnishing })}><option>Fully furnished</option><option>Partially furnished</option><option>Unfurnished</option></select></Field>
             <Field label="Facilities (comma separated)" className="sm:col-span-2"><input className="inp" value={edit.facilities.join(', ')} onChange={(e) => setEdit({ ...edit, facilities: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) })} /></Field>
             <Section>Listing</Section>
-            <Field label="Listing link" className="sm:col-span-2"><input className="inp" placeholder="https://…" value={edit.url} onChange={(e) => setEdit({ ...edit, url: e.target.value })} /></Field>
+            <Field label="Listing link" className="sm:col-span-2"><input className="inp" type="url" inputMode="url" autoCapitalize="off" autoCorrect="off" placeholder="https://…" value={edit.url} onChange={(e) => setEdit({ ...edit, url: e.target.value })} /></Field>
             <Field label="Platform"><input className="inp" placeholder="PropertyGuru, Mudah…" value={edit.platform} onChange={(e) => setEdit({ ...edit, platform: e.target.value })} /></Field>
             <Field label="Status"><select className="inp" value={edit.status} onChange={(e) => setEdit({ ...edit, status: e.target.value as Property['status'] })}>{PROP_STATUSES.map((s) => <option key={s}>{s}</option>)}</select></Field>
             <Field label="Private notes" className="sm:col-span-3"><textarea className="inp" rows={3} value={edit.notes} onChange={(e) => setEdit({ ...edit, notes: e.target.value })} /></Field>
             <div className="sm:col-span-3"><span className="lbl">Photos (resized and saved with the listing) or paste an image link</span>
-              <div className="flex flex-wrap gap-2">{edit.photos.map((ph, i) => <div key={i} className="pop relative"><img src={ph} className="h-20 rounded-xl" /><button className="absolute right-1 top-1 rounded-full bg-white/90 px-1.5 text-xs shadow" onClick={() => setEdit({ ...edit, photos: edit.photos.filter((_, j) => j !== i) })}>✕</button></div>)}</div>
-              <input type="file" accept="image/*" multiple className="mt-2 text-sm" onChange={async (e) => { const ph = await Promise.all([...(e.target.files ?? [])].map(shrink)); setEdit({ ...edit, photos: [...edit.photos, ...ph] }); e.target.value = '' }} />
-              <input className="inp mt-2" placeholder="https://… image link, press Enter" onKeyDown={(e) => { if (e.key === 'Enter' && safeUrl(e.currentTarget.value)) { setEdit({ ...edit, photos: [...edit.photos, e.currentTarget.value] }); e.currentTarget.value = '' } }} /></div>
+              <div className="flex flex-wrap gap-2">{edit.photos.map((ph, i) => <div key={i} className="pop relative"><img src={ph} alt={`Photo ${i + 1}`} loading="lazy" decoding="async" className="h-20 rounded-xl" /><button className="tap absolute -right-1 -top-1 grid place-items-center rounded-full bg-white/95 px-2 text-xs shadow" aria-label={`Remove photo ${i + 1}`} onClick={() => setEdit({ ...edit, photos: edit.photos.filter((_, j) => j !== i) })}>✕</button></div>)}</div>
+              {/* A styled label instead of the bare file input: a proper tap target, and on phones it offers camera or gallery. */}
+              <label className={`btn mt-2 ${photoBusy ? 'pointer-events-none opacity-60' : ''}`}>{photoBusy ? 'Resizing…' : '📷 Add photos'}
+                <input type="file" accept="image/*" multiple className="sr-only" onChange={async (e) => {
+                  const files = [...(e.target.files ?? [])]; e.target.value = ''
+                  if (!files.length) return
+                  setPhotoBusy(true)
+                  // One at a time: decoding several 12-megapixel phone photos at once can run a low-end phone out of memory.
+                  const ph: string[] = []
+                  for (const f of files) { try { ph.push(await shrink(f)) } catch { toast(`${f.name} is not an image this browser can read.`, { tone: 'warn' }) } }
+                  setPhotoBusy(false); setEdit((cur) => (cur ? { ...cur, photos: [...cur.photos, ...ph] } : cur))
+                }} /></label>
+              <input className="inp mt-2" type="url" inputMode="url" enterKeyHint="done" autoCapitalize="off" autoCorrect="off" placeholder="https://… image link, press Enter" onKeyDown={(e) => { if (e.key === 'Enter' && safeUrl(e.currentTarget.value)) { setEdit({ ...edit, photos: [...edit.photos, e.currentTarget.value] }); e.currentTarget.value = '' } }} /></div>
           </div>
         </Modal>)}
     </div>

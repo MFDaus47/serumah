@@ -16,8 +16,8 @@ export default function Tenants() {
     <div key={t.id} className="card lift rise flex flex-wrap items-center gap-3" style={{ animationDelay: `${Math.min(i, 10) * 40}ms` }}>
       <Avatar name={t.name} size={42} />
       <div className="min-w-[8rem] flex-1">
-        <input className="w-full rounded-lg bg-transparent px-1 text-base font-semibold outline-none transition focus:bg-black/5" aria-label="Name" value={t.name} onChange={(e) => upd(t.id, { name: e.target.value })} />
-        <input className="w-full rounded-lg bg-transparent px-1 text-xs text-ink/55 outline-none transition focus:bg-black/5" aria-label="Notes" placeholder="Notes" value={t.notes} onChange={(e) => upd(t.id, { notes: e.target.value })} />
+        <input className="w-full rounded-lg bg-transparent px-1 py-1 text-base font-semibold outline-none sm:py-0 transition focus:bg-black/5" enterKeyHint="done" aria-label="Name" value={t.name} onChange={(e) => upd(t.id, { name: e.target.value })} />
+        <input className="w-full rounded-lg bg-transparent px-1 py-1 text-xs text-ink/55 outline-none sm:py-0 transition focus:bg-black/5" aria-label="Notes" placeholder="Notes" value={t.notes} onChange={(e) => upd(t.id, { notes: e.target.value })} />
       </div>
       <label className="flex items-center gap-1.5"><span className="dot" style={{ background: tone[t.status] }} />
         <select className="inp !w-auto !rounded-full !py-1" aria-label="Status" value={t.status} onChange={(e) => upd(t.id, { status: e.target.value as TenantStatus })}>{TENANT_STATUSES.map((s) => <option key={s}>{s}</option>)}</select></label>
@@ -35,7 +35,7 @@ export default function Tenants() {
           <div className="mb-2 font-medium">Who counts?</div>
           <div className="flex flex-wrap gap-2">{TENANT_STATUSES.map((x) => <button key={x} className="chip" aria-pressed={st.settings.pool.includes(x)} onClick={() => toggle(x)}><span className="dot" style={{ background: tone[x] }} />{x}</button>)}</div>
           <p className="mt-2 text-ink/55">{inPool.length} {inPool.length === 1 ? 'person counts' : 'people count'}. Override the split here (blank = {inPool.length}):{' '}
-            <input className="inp !inline !w-16 !py-0.5" type="number" min={1} placeholder="auto" value={st.settings.headcount ?? ''} onChange={(e) => set((s) => ({ settings: { ...s.settings, headcount: e.target.value ? Math.max(1, Math.floor(+e.target.value)) : null } }))} /> The default of 5 is a planning guess, not final.</p>
+            <input className="inp !inline !w-20 !py-0.5" type="number" inputMode="numeric" min={1} placeholder="auto" value={st.settings.headcount ?? ''} onChange={(e) => set((s) => ({ settings: { ...s.settings, headcount: e.target.value ? Math.max(1, Math.floor(+e.target.value)) : null } }))} /> The default of 5 is a planning guess, not final.</p>
         </div>
       </div>
       <h2 className="mb-2">Counting in ({mine.length})</h2>
