@@ -1,4 +1,4 @@
-import type { Saved } from '../types'
+import type { Furnishing, Saved } from '../types'
 
 const KEY = 'rentfriend-code'
 export const getCode = () => localStorage.getItem(KEY) ?? ''
@@ -15,11 +15,23 @@ export const inviteLink = () => getCode() ? `${location.origin}${location.pathna
 export class Conflict extends Error { rev = 0 }
 export class NoServer extends Error {}
 
+const send = (path: string, init: RequestInit = {}) =>
+  fetch('/api' + path, { signal: AbortSignal.timeout(20000), ...init, headers: { 'x-access-code': getCode(), 'content-type': 'application/json' } })
 async function call(path: string, init: RequestInit = {}) {
-  const r = await fetch('/api' + path, { ...init, headers: { 'x-access-code': getCode(), 'content-type': 'application/json' }, signal: AbortSignal.timeout(20000) })
+  const r = await send(path, init)
   if (r.status === 401 || r.status === 429) throw new Locked((await r.json().catch(() => ({}))).error ?? 'Locked')
   return r
 }
+
+/** What the server could read from a listing page. Only the keys it found are present. */
+export interface PreviewFields {
+  url?: string; platform?: string; name?: string; rent?: number; bedrooms?: number; bathrooms?: number
+  address?: string; lat?: number; lng?: number; type?: string; furnishing?: Furnishing; facilities?: string[]; photo?: string
+}
+export type Preview =
+  | { outcome: 'ok' | 'partial' | 'empty' | 'blocked'; fields: PreviewFields; note?: string }
+  | { outcome: 'failed'; fields: PreviewFields; reason: string }
+  | { outcome: 'refused' | 'busy'; message: string } // our own server said no: not a listing link, or too many tries
 const body = async (r: Response) => { try { return await r.json() } catch { throw new NoServer() } } // a static host answers /api with HTML
 
 export const api = {
@@ -32,6 +44,16 @@ export const api = {
     if (r.status === 409) throw Object.assign(new Conflict(j.error), { rev: j.rev })
     if (!r.ok) throw new Error(j.error ?? 'Save failed')
     return j.rev
+  },
+  /** Ask the server to read one listing page. A 429 here is the preview limit, not a wrong access code, so it does not lock the app. */
+  async preview(url: string, signal?: AbortSignal): Promise<Preview> {
+    const r = await send('/preview', { method: 'POST', body: JSON.stringify({ url }), signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000) })
+    if (r.status === 401) throw new Locked((await r.json().catch(() => ({}))).error ?? 'Locked')
+    const j = await body(r)
+    if (r.status === 400) return { outcome: 'refused', message: j.error }
+    if (r.status === 429) return { outcome: 'busy', message: j.error }
+    if (!r.ok) throw new Error(j.error ?? 'Preview failed')
+    return j
   },
   async csv(table: string): Promise<Blob> { const r = await call('/csv/' + table); if (!r.ok) throw new Error('Download failed'); return r.blob() },
 }
