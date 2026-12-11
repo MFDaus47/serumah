@@ -5,6 +5,7 @@ import { join, extname, normalize, resolve, sep } from 'node:path'
 import { timingSafeEqual } from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { TABLES, csvOf, readDb, readRev, writeDb } from './db.mjs'
+import { checkListingUrl, limiter, memo, previewListing } from './preview.mjs'
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain' }
 const MAX_BODY = 15 * 1024 * 1024
@@ -42,22 +43,27 @@ export function gate(max) {
   }
 }
 
-export function createApp({ dataDir, accessCode = '', distDir, trustProxy = false, heavyAtOnce = 2 }) {
+export function createApp({ dataDir, accessCode = '', distDir, trustProxy = false, heavyAtOnce = 2, preview = previewListing, previewContact = '' }) {
   const fails = new Map() // ip -> { n, until }
   const heavy = gate(heavyAtOnce) // requests that load or store the whole state (photos included)
+  // Link previews call another company's site, so they get their own, stricter budget: a few at a time server-wide,
+  // and a per-visitor limit well above what a person adding listings needs but far below what a script would want.
+  const previewGate = gate(2), previewLimit = limiter(20, 10 * 60_000), previewCache = memo()
   const json = (res, code, body, extra = {}) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...extra }); res.end(JSON.stringify(body)) }
-  const readBody = (req) => new Promise((ok, no) => {
+  const readBody = (req, max = MAX_BODY) => new Promise((ok, no) => {
     let n = 0; const chunks = []
-    req.on('data', (c) => { n += c.length; if (n > MAX_BODY) { no(Object.assign(new Error('too large'), { code: 413 })); req.destroy() } else chunks.push(c) })
+    req.on('data', (c) => { n += c.length; if (n > max) { no(Object.assign(new Error('too large'), { code: 413 })); req.destroy() } else chunks.push(c) })
     req.on('end', () => ok(Buffer.concat(chunks).toString('utf8'))); req.on('error', no)
   })
 
+  // Behind our own proxy, use X-Real-IP: nginx/Caddy overwrite it with the visitor's address (see deploy/).
+  // Never the first X-Forwarded-For entry: proxies append to that header, so its first entry is whatever
+  // the visitor sent, and a guesser could put a new fake address there each try to dodge the limit.
+  const ipOf = (req) => (trustProxy && String(req.headers['x-real-ip'] ?? '').trim()) || req.socket.remoteAddress || '?'
+
   function authed(req, res) {
     if (!accessCode) return true
-    // Behind our own proxy, use X-Real-IP: nginx/Caddy overwrite it with the visitor's address (see deploy/).
-    // Never the first X-Forwarded-For entry: proxies append to that header, so its first entry is whatever
-    // the visitor sent, and a guesser could put a new fake address there each try to dodge the limit.
-    const ip = (trustProxy && String(req.headers['x-real-ip'] ?? '').trim()) || req.socket.remoteAddress || '?'
+    const ip = ipOf(req)
     const f = fails.get(ip)
     if (f && f.n >= 8 && f.until > Date.now()) { json(res, 429, { error: 'Too many wrong codes. Wait a minute.' }); return false }
     if (same(String(req.headers['x-access-code'] ?? ''), accessCode)) { fails.delete(ip); return true }
@@ -69,7 +75,23 @@ export function createApp({ dataDir, accessCode = '', distDir, trustProxy = fals
     if (url.pathname === '/api/health') return json(res, 200, { ok: true, locked: !!accessCode })
     if (!authed(req, res)) return
     if (url.pathname === '/api/rev' && req.method === 'GET') return json(res, 200, { rev: readRev(dataDir) }) // polled often, so keep it cheap
+    if (url.pathname === '/api/preview' && req.method === 'POST') return previewRoute(req, res)
     return heavy(() => data(req, res, url))
+  }
+
+  /** POST { url } -> { outcome: ok | partial | empty | blocked | failed, fields, reason?, note? }. Upstream trouble is a 200 with an outcome, not an error: our API worked. */
+  async function previewRoute(req, res) {
+    let link
+    try { link = JSON.parse(await readBody(req, 4096)).url } catch { return json(res, 400, { error: 'Send {"url": "..."}' }) }
+    const key = checkListingUrl(link) // the cleaned link: the same listing with different tracking tags is one cache entry
+    if (!key) return json(res, 400, { error: 'Only PropertyGuru listing links can be read (propertyguru.com.my/property-listing/...).' })
+    const hit = previewCache.get(key)
+    if (hit) return json(res, 200, hit)
+    const wait = previewLimit(ipOf(req))
+    if (wait) return json(res, 429, { error: `Too many link previews. Try again in ${Math.ceil(wait / 60)} min, or fill the form by hand.` }, { 'Retry-After': String(wait) })
+    const out = await previewGate(() => preview(key, { contact: previewContact }))
+    if (out.outcome !== 'failed') previewCache.set(key, out) // a timeout may be gone in a minute, so do not remember it
+    json(res, 200, out)
   }
 
   async function data(req, res, url) {
@@ -120,7 +142,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try { process.loadEnvFile('.env') } catch { /* no .env file: use real environment variables */ }
   const e = process.env, root = fileURLToPath(new URL('..', import.meta.url))
   if (e.NODE_ENV === 'production' && (e.ACCESS_CODE ?? '').length < 6) { console.error('Set ACCESS_CODE (6+ characters) in .env before running in production.'); process.exit(1) }
-  const app = createApp({ dataDir: resolve(root, e.DATA_DIR ?? 'data'), accessCode: e.ACCESS_CODE ?? '', distDir: join(root, 'dist'), trustProxy: e.TRUST_PROXY === '1' })
+  const app = createApp({ dataDir: resolve(root, e.DATA_DIR ?? 'data'), accessCode: e.ACCESS_CODE ?? '', distDir: join(root, 'dist'), trustProxy: e.TRUST_PROXY === '1', previewContact: e.PREVIEW_CONTACT ?? '' })
   const port = +(e.PORT ?? 3000)
   app.listen(port, e.HOST ?? '0.0.0.0', () => console.log(`Serumah on http://localhost:${port}  (data: ${resolve(root, e.DATA_DIR ?? 'data')}, ${e.ACCESS_CODE ? 'locked' : 'NO access code'})`))
 }

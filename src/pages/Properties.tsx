@@ -4,6 +4,7 @@ import { PROP_STATUSES, type Property, type Furnishing } from '../types'
 import { Badge, Check, confetti, CoordPaste, Count, Empty, Field, Modal, Num, Tags, Title, useBusy } from '../ui'
 import { costOf, headcount, metres, nearestStations, rm0, safeUrl } from '../lib/calc'
 import { geocode, reverseArea } from '../lib/geo'
+import { LinkPrefill } from '../LinkPrefill'
 
 const blank = (): Property => ({
   id: uid(), name: '', address: '', area: '', url: '', platform: '', rent: 0, type: 'Condominium', arrangement: 'whole', bedrooms: 3, bathrooms: 2,
@@ -62,7 +63,7 @@ export default function Properties() {
         <button className="btn btn-primary" onClick={() => { setEdit(blank()); setMsg('') }}>+ Add property</button></>}>Listings</Title>
       <div className="mb-4 flex flex-wrap gap-2"><input className="inp min-w-0 flex-1 sm:max-w-xs" type="search" enterKeyHint="search" aria-label="Search listings" placeholder="Search…" value={q} onChange={(e) => setQ(e.target.value)} />
         <select className="inp !w-auto max-w-[11rem]" aria-label="Status" value={stat} onChange={(e) => setStat(e.target.value)}><option value="">All statuses</option>{PROP_STATUSES.map((s) => <option key={s}>{s}</option>)}</select></div>
-      {!list.length && <Empty icon="🔑">{st.properties.length ? 'Nothing matches that search.' : 'No properties yet. Add a listing by hand: nothing is scraped from other sites.'}</Empty>}
+      {!list.length && <Empty icon="🔑">{st.properties.length ? 'Nothing matches that search.' : 'No properties yet. Add one by hand, or paste a PropertyGuru link to fill in what the listing shares.'}</Empty>}
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {list.map((p, i) => {
           const c = costOf(p, st.settings, n), ns = nearestStations(p, st.stations, 1)[0], link = safeUrl(p.url)
@@ -98,6 +99,7 @@ export default function Properties() {
         <Modal sticky title={edit.demo ? 'Sample property' : st.properties.some((x) => x.id === edit.id) ? 'Edit property' : 'Add property'} onClose={() => setEdit(null)}
           footer={<><button className="btn" onClick={() => setEdit(null)}>Cancel</button><button className="btn btn-primary" onClick={save}>Save</button></>}>
           <div className="grid gap-3 sm:grid-cols-3">
+            <LinkPrefill edit={edit} setEdit={setEdit} defaults={st.properties.some((x) => x.id === edit.id) ? null : blank()} />
             <Section>Where</Section>
             <Field label="Name" className="sm:col-span-2"><input className="inp" autoFocus value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
             <Field label="Area (auto from location)"><input className="inp" value={edit.area} onChange={(e) => setEdit({ ...edit, area: e.target.value, areaAuto: false })} /></Field>
@@ -127,7 +129,6 @@ export default function Properties() {
             <Field label="Furnishing"><select className="inp" value={edit.furnishing} onChange={(e) => setEdit({ ...edit, furnishing: e.target.value as Furnishing })}><option>Fully furnished</option><option>Partially furnished</option><option>Unfurnished</option></select></Field>
             <Field label="Facilities (comma separated)" className="sm:col-span-2"><input className="inp" value={edit.facilities.join(', ')} onChange={(e) => setEdit({ ...edit, facilities: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) })} /></Field>
             <Section>Listing</Section>
-            <Field label="Listing link" className="sm:col-span-2"><input className="inp" type="url" inputMode="url" autoCapitalize="off" autoCorrect="off" placeholder="https://…" value={edit.url} onChange={(e) => setEdit({ ...edit, url: e.target.value })} /></Field>
             <Field label="Platform"><input className="inp" placeholder="PropertyGuru, Mudah…" value={edit.platform} onChange={(e) => setEdit({ ...edit, platform: e.target.value })} /></Field>
             <Field label="Status"><select className="inp" value={edit.status} onChange={(e) => setEdit({ ...edit, status: e.target.value as Property['status'] })}>{PROP_STATUSES.map((s) => <option key={s}>{s}</option>)}</select></Field>
             <Field label="Private notes" className="sm:col-span-3"><textarea className="inp" rows={3} value={edit.notes} onChange={(e) => setEdit({ ...edit, notes: e.target.value })} /></Field>
