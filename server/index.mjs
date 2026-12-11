@@ -1,11 +1,12 @@
 // Serumah server: serves the built app and a small JSON API backed by CSV files. No dependencies.
 import { createServer } from 'node:http'
-import { readFileSync, existsSync, statSync } from 'node:fs'
-import { join, extname, normalize, resolve, sep } from 'node:path'
+import { readFileSync, existsSync, statSync, mkdirSync, writeFileSync, renameSync, readdirSync, unlinkSync } from 'node:fs'
+import { join, dirname, extname, normalize, resolve, sep } from 'node:path'
 import { timingSafeEqual } from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { TABLES, csvOf, readDb, readRev, writeDb } from './db.mjs'
 import { checkListingUrl, limiter, memo, previewListing } from './preview.mjs'
+import { peakTimes } from './traffic.mjs'
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain' }
 const MAX_BODY = 15 * 1024 * 1024
@@ -15,7 +16,14 @@ const CSP = "default-src 'self'; img-src 'self' data: blob: https:; style-src 's
 // "Access blocked" to browser requests without one. This sends only the origin (never paths or query strings)
 // to other sites, the full URL to ourselves, and nothing when going from HTTPS down to HTTP. It is the browser default.
 const REFERRER_POLICY = 'strict-origin-when-cross-origin'
+const TILE_TTL = 30 * 864e5 // keep a tile 30 days, then fetch it again
+// The Klang Valley plus a margin: the only part of the world this server will fetch tiles for.
+const tileRange = (z) => {
+  const n = 2 ** z, x = (lng) => Math.floor((lng + 180) / 360 * n), y = (lat) => { const r = lat * Math.PI / 180; return Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n) }
+  return { x0: x(101.1), x1: x(102.1), y0: y(3.8), y1: y(2.5) }
+}
 
+const hhmm = (v, d) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(v ?? '') ? v : d)
 const same = (a, b) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y) }
 
 /** Returns an error string if the body is not a state we are willing to store. */
@@ -43,8 +51,19 @@ export function gate(max) {
   }
 }
 
-export function createApp({ dataDir, accessCode = '', distDir, trustProxy = false, heavyAtOnce = 2, preview = previewListing, previewContact = '' }) {
+export function createApp({ dataDir, accessCode = '', distDir, trustProxy = false, heavyAtOnce = 2, preview = previewListing, previewContact = '', tilesDir = join(dataDir, 'tiles'), tileUserAgent = 'tile-cache-proxy/1.0', fetchTile = fetch, tileCapBytes = 100 * 1048576, tomtomKey = '', trafficTimes = {}, trafficFetch = fetch }) {
   const fails = new Map() // ip -> { n, until }
+  const misses = new Map() // ip -> { n, until }: how many tiles one visitor made us fetch from OpenStreetMap this hour
+  const inflight = new Map() // tile file -> promise, so ten people asking for one tile cost one request
+  let tileBytes = -1 // bytes of tiles on disk; counted once, then kept up to date
+  const tileList = (d = tilesDir) => { try { return readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? tileList(join(d, e.name)) : e.name.endsWith('.png') ? [{ f: join(d, e.name), size: statSync(join(d, e.name)).size, t: statSync(join(d, e.name)).mtimeMs }] : []) } catch { return [] } }
+  // Keeps the tile folder under the size limit: when it is full, the oldest tiles go until it is 80% full.
+  const keepTilesSmall = (added) => {
+    if (tileBytes < 0) tileBytes = tileList().reduce((a, x) => a + x.size, 0); else tileBytes += added
+    if (tileBytes <= tileCapBytes) return
+    let left = tileBytes; for (const x of tileList().sort((a, b) => a.t - b.t)) { if (left <= tileCapBytes * 0.8) break; try { unlinkSync(x.f); left -= x.size } catch { /* already gone */ } }
+    tileBytes = left
+  }
   const heavy = gate(heavyAtOnce) // requests that load or store the whole state (photos included)
   // Link previews call another company's site, so they get their own, stricter budget: a few at a time server-wide,
   // and a per-visitor limit well above what a person adding listings needs but far below what a script would want.
@@ -76,10 +95,22 @@ export function createApp({ dataDir, accessCode = '', distDir, trustProxy = fals
     if (!authed(req, res)) return
     if (url.pathname === '/api/rev' && req.method === 'GET') return json(res, 200, { rev: readRev(dataDir) }) // polled often, so keep it cheap
     if (url.pathname === '/api/preview' && req.method === 'POST') return previewRoute(req, res)
+    if (url.pathname === '/api/traffic' && req.method === 'POST') return trafficRoute(req, res)
     return heavy(() => data(req, res, url))
   }
 
   /** POST { url } -> { outcome: ok | partial | empty | blocked | failed, fields, reason?, note? }. Upstream trouble is a 200 with an outcome, not an error: our API worked. */
+  // Typical rush-hour drive times for one property-to-workplace trip (2 TomTom requests). The key stays on the server, and no
+  // result is kept anywhere (TomTom's terms forbid it). 503, not 429, for "not now": the app reads 429 as a wrong access code.
+  async function trafficRoute(req, res) {
+    if (!tomtomKey) return json(res, 503, { error: 'Rush-hour times are not set up on this server.', code: 'off' })
+    let b; try { b = JSON.parse(await readBody(req, 2048)) } catch { return json(res, 400, { error: 'Send from and to' }) }
+    const ok = (p) => p && Number.isFinite(p.lat) && Number.isFinite(p.lng) && Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180
+    if (!ok(b.from) || !ok(b.to)) return json(res, 400, { error: 'Send from and to' })
+    try { json(res, 200, await peakTimes({ key: tomtomKey, from: b.from, to: b.to, fetchImpl: trafficFetch, ...trafficTimes })) }
+    catch (e) { json(res, 503, e.status === 401 || e.status === 403 ? { error: 'TomTom refused the key. Check TOMTOM_KEY in .env.', code: 'refused' } : { error: 'TomTom did not answer. It will be tried again later.', code: 'busy' }) }
+  }
+
   async function previewRoute(req, res) {
     let link
     try { link = JSON.parse(await readBody(req, 4096)).url } catch { return json(res, 400, { error: 'Send {"url": "..."}' }) }
@@ -116,6 +147,38 @@ export function createApp({ dataDir, accessCode = '', distDir, trustProxy = fals
     json(res, 404, { error: 'Not found' })
   }
 
+  // Map tiles are fetched from OpenStreetMap once, kept on disk, and served from here after that.
+  // Browsers cannot send the access code with an <img>, so this route is open: it is limited to the Klang Valley,
+  // to zoom 8-17, and to 600 new tiles per visitor per hour, and the saved tiles are kept under TILE_CACHE_MB (100 by default).
+  async function tile(req, res, url) {
+    const m = url.pathname.match(/^\/tiles\/(\d+)\/(\d+)\/(\d+)\.png$/)
+    const [z, x, y] = m ? m.slice(1).map(Number) : []
+    const b = m && z >= 8 && z <= 17 && tileRange(z)
+    if (!b || x < b.x0 || x > b.x1 || y < b.y0 || y > b.y1) { res.writeHead(404); return res.end() }
+    const file = join(tilesDir, String(z), String(x), `${y}.png`)
+    const send = (buf) => { res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=604800' }); res.end(req.method === 'HEAD' ? undefined : buf) }
+    let have = null, age = Infinity
+    try { have = readFileSync(file); age = Date.now() - statSync(file).mtimeMs } catch { /* not cached yet */ }
+    if (have && age < TILE_TTL) return send(have)
+    const ip = ipOf(req), q = misses.get(ip), n = q && q.until > Date.now() ? q.n : 0
+    if (n >= 600 || (!inflight.has(file) && inflight.size >= 16)) { if (have) return send(have); res.writeHead(429); return res.end() }
+    misses.set(ip, { n: n + 1, until: q && q.until > Date.now() ? q.until : Date.now() + 36e5 })
+    try {
+      let p = inflight.get(file)
+      if (!p) {
+        p = (async () => {
+          const r = await fetchTile(`https://tile.openstreetmap.org/${z}/${x}/${y}.png`, { headers: { 'User-Agent': tileUserAgent }, signal: AbortSignal.timeout(10_000) })
+          if (!r.ok || !String(r.headers.get('content-type')).startsWith('image/')) throw new Error('upstream ' + r.status)
+          const buf = Buffer.from(await r.arrayBuffer())
+          mkdirSync(dirname(file), { recursive: true }); const tmp = file + '.tmp'; writeFileSync(tmp, buf); renameSync(tmp, file); keepTilesSmall(buf.length)
+          return buf
+        })().finally(() => inflight.delete(file))
+        inflight.set(file, p)
+      }
+      return send(await p)
+    } catch { if (have) return send(have); res.writeHead(502); return res.end() } // an old tile beats no tile
+  }
+
   function files(req, res, url) {
     if (!distDir || !existsSync(distDir)) { res.writeHead(503, { 'Content-Type': 'text/plain' }); return res.end('App not built. Run: npm run build') }
     const root = resolve(distDir)
@@ -133,6 +196,7 @@ export function createApp({ dataDir, accessCode = '', distDir, trustProxy = fals
       const url = new URL(req.url ?? '/', 'http://x')
       if (url.pathname.startsWith('/api/')) return await api(req, res, url)
       if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end() }
+      if (url.pathname.startsWith('/tiles/')) return await tile(req, res, url)
       files(req, res, url)
     } catch (e) { console.error(e); if (!res.headersSent) json(res, 500, { error: 'Server error' }); else res.end() }
   })
@@ -142,7 +206,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try { process.loadEnvFile('.env') } catch { /* no .env file: use real environment variables */ }
   const e = process.env, root = fileURLToPath(new URL('..', import.meta.url))
   if (e.NODE_ENV === 'production' && (e.ACCESS_CODE ?? '').length < 6) { console.error('Set ACCESS_CODE (6+ characters) in .env before running in production.'); process.exit(1) }
-  const app = createApp({ dataDir: resolve(root, e.DATA_DIR ?? 'data'), accessCode: e.ACCESS_CODE ?? '', distDir: join(root, 'dist'), trustProxy: e.TRUST_PROXY === '1', previewContact: e.PREVIEW_CONTACT ?? '' })
+  const app = createApp({ dataDir: resolve(root, e.DATA_DIR ?? 'data'), accessCode: e.ACCESS_CODE ?? '', distDir: join(root, 'dist'), trustProxy: e.TRUST_PROXY === '1', previewContact: e.PREVIEW_CONTACT ?? '', tileUserAgent: e.TILE_USER_AGENT || undefined, tomtomKey: e.TOMTOM_KEY ?? '', trafficTimes: { arrive: hhmm(e.TRAFFIC_ARRIVE, '08:00'), leave: hhmm(e.TRAFFIC_LEAVE, '18:00') }, tileCapBytes: (+(e.TILE_CACHE_MB ?? 100) || 100) * 1048576 })
+  if (!e.TILE_USER_AGENT) console.warn('Tip: set TILE_USER_AGENT in .env to your site name and a contact (OpenStreetMap asks apps to identify themselves).')
+
   const port = +(e.PORT ?? 3000)
   app.listen(port, e.HOST ?? '0.0.0.0', () => console.log(`Serumah on http://localhost:${port}  (data: ${resolve(root, e.DATA_DIR ?? 'data')}, ${e.ACCESS_CODE ? 'locked' : 'NO access code'})`))
 }

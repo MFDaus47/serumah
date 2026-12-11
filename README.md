@@ -21,9 +21,17 @@ npm start          # http://localhost:3000
 | `ACCESS_CODE` | The group's shared code, asked once per device. Required (6+ characters) in production. |
 | `PORT` | Default 3000. |
 | `DATA_DIR` | Where the CSV files go. Default `./data`. **Back this folder up.** |
+| `TILE_CACHE_MB` | Most disk the saved map tiles may use (default 100). The oldest are deleted first, and they download again when needed. |
+| `TILE_USER_AGENT` | Names your site to OpenStreetMap when the server fetches map tiles; they ask apps to identify themselves. Put your site name and a contact. |
 | `TRUST_PROXY` | Set `1` behind the nginx/Caddy setups in `deploy/` so the wrong-code limit counts real visitors. The app then reads `X-Real-IP`, which those configs overwrite (and fill from `CF-Connecting-IP` behind Cloudflare). Leave it `0` if anything else can reach port 3000 directly, or the header could be faked. |
 
 `.env` is private and git-ignored. `.env.example` shows the shape.
+
+## Rush-hour drive times (optional)
+
+By default drive times assume empty roads. If you set `TOMTOM_KEY` in `.env` (a free key from developer.tomtom.com, no card), the server asks TomTom's Routing API for the typical drive on an ordinary weekday: arriving by `TRAFFIC_ARRIVE` (default 08:00) and driving home at `TRAFFIC_LEAVE` (default 18:00). The app then shows the range, for example "15 to 29 min" (empty road to typical rush hour). These are predictions from past traffic, not live traffic.
+
+TomTom's terms forbid storing or caching its results, so these times are never written to the CSV files, the server or browser storage. They are fetched again on each visit (2 requests per trip), which TomTom's free plan covers many times over. Without a key, nothing changes.
 
 ## What is saved where
 
@@ -55,7 +63,7 @@ Data from the old version lives in that browser. Open the app where you used it 
 
 ## Good to know
 
-- **Privacy:** addresses and coordinates are sent to free OpenStreetMap services (Nominatim for addresses, OSRM for routes) and map tiles come from openstreetmap.org. Nothing else leaves your server. These services are best-effort and have fair-use limits, which is fine for a small group.
+- **Privacy:** addresses and coordinates are sent to free OpenStreetMap services (Nominatim for addresses, OSRM for routes) and map tiles are fetched from openstreetmap.org by your server, which keeps them in `data/tiles` so repeat views are fast and OpenStreetMap sees your server, not each visitor. Nothing else leaves your server. These services are best-effort and have fair-use limits, which is fine for a small group.
 - **Drive times** assume empty roads. Each listing links to Google Maps for rush-hour numbers.
 - **Train routes** use station lines from Wikidata: they show which lines and where to change, never a journey time or fare. Rebuild the station list with `python scripts/build-stations.py` now and then (needs network).
 - Protect the access code like a password: anyone who has it can read and edit everything.
