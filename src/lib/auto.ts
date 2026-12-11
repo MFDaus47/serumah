@@ -2,10 +2,13 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { useApp } from '../store'
 import { ckey, nearestStations } from './calc'
 import { geocode, reverseArea, route } from './geo'
+import { api, NoServer, TrafficOff } from './api'
+import { getRush, putRush, rushKey } from './rush'
 import type { Commute, Mode } from '../types'
 
 const failed = new Set<string>() // jobs that errored or found nothing; "Retry" clears it
 const missed = new Set<string>() // names geocoding could not find
+let trafficStop: { code: string; msg: string } | null = null // why rush-hour times stopped (no key, TomTom refused or did not answer)
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 export const sig = (...n: (number | undefined)[]) => n.map((x) => x?.toFixed(5)).join(',')
 
@@ -69,6 +72,22 @@ export function useAutomation() {
             const c: Commute = { minutes: Math.round(r.seconds / 60), distKm: r.meters / 1000, walkM: job.m === 'walking' ? r.meters : undefined, sig: job.sg, source: 'routing', updatedAt: new Date().toISOString() }
             set((x) => ({ commutes: { ...x.commutes, [job.key]: c } }), true); await sleep(500); continue
           }
+          // Typical rush-hour time from TomTom. Kept in memory only (their terms forbid storing it), so each visit asks again.
+          const tj = trafficStop ? undefined : s.properties.filter((p) => p.status !== 'Rejected' && p.lat != null).flatMap((p) => s.workplaces.filter((w) => w.active && w.lat != null).map((w) => ({ p, w, key: ckey(p.id, w.id, 'driving') })))
+            .find((j) => { const c = s.commutes[j.key]; return c && c.source !== 'manual' && !getRush(j.key, c.sig) && !failed.has('t|' + rushKey(j.key, c.sig)) })
+          if (tj) {
+            const c = s.commutes[tj.key]; cur = 't|' + rushKey(tj.key, c.sig); setStatus(`Rush-hour time ${tj.p.name} → ${tj.w.name}…`)
+            try {
+              putRush(tj.key, c.sig, await api.traffic({ lat: tj.p.lat!, lng: tj.p.lng! }, { lat: tj.w.lat!, lng: tj.w.lng! }))
+              await sleep(300)
+            } catch (e) {
+              if (e instanceof NoServer) trafficStop = { code: 'off', msg: '' } // running without the server: nothing to ask
+              else if (e instanceof TrafficOff) trafficStop = { code: e.code, msg: e.message }
+              else throw e
+              cur = ''
+            }
+            continue
+          }
           const wj = s.properties.filter((p) => p.lat != null).map((p) => ({ p, n: nearestStations(p, s.stations, 1)[0] })).find((j) => j.n && s.walk[`${j.p.id}|${j.n.s.id}`]?.sig !== sig(j.p.lat, j.p.lng) && !failed.has(`s|${j.p.id}|${j.n.s.id}|${sig(j.p.lat, j.p.lng)}`))
           if (wj) {
             const k = `${wj.p.id}|${wj.n!.s.id}`, sg = sig(wj.p.lat, wj.p.lng); cur = `s|${k}|${sg}`
@@ -76,6 +95,7 @@ export function useAutomation() {
             const r = await route([wj.p.lat!, wj.p.lng!], [wj.n!.s.lat, wj.n!.s.lng], 'foot')
             set((x) => ({ walk: { ...x.walk, [k]: { m: r.meters, min: r.seconds / 60, sig: sg } } }), true); await sleep(500); continue
           }
+          if (trafficStop && trafficStop.code !== 'off') { setStatus(`Couldn't get rush-hour times: ${trafficStop.msg}`); break }
           setStatus(missed.size ? `Couldn't find ${[...missed].join(', ')} automatically. Drag or click its spot on the Map page.` : ''); break
         } catch (e) {
           if (cur) failed.add(cur)
@@ -85,5 +105,5 @@ export function useAutomation() {
       running.current = false
     })()
   }, [st.workplaces, st.properties, tick]) // eslint-disable-line react-hooks/exhaustive-deps
-  return { status, lost, retry: () => { failed.clear(); missed.clear(); setLost([]); setTick((n) => n + 1) } }
+  return { status, lost, retry: () => { failed.clear(); missed.clear(); trafficStop = null; setLost([]); setTick((n) => n + 1) } }
 }

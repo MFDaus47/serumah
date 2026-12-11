@@ -15,6 +15,7 @@ import { visibleCentreShift, type Snap, type SnapHeights } from '../lib/sheet'
 import { prefersReducedMotion, useLayout } from '../lib/useLayout'
 import { BottomSheet } from '../map/BottomSheet'
 import { CardStrip } from '../map/CardStrip'
+import { getRush, range, typicalMin, useRush } from '../lib/rush'
 import { FilterChips } from '../map/FilterChips'
 import type { AppState, Property, Station, Workplace } from '../types'
 
@@ -31,6 +32,9 @@ const stationIcon = (s: Station) => {
 }
 
 /** Route line that draws itself from start to end. Remount (change key) to replay. */
+// the map stays within the Klang Valley (KL, PJ, Shah Alam, Klang, Putrajaya), so people do not wander into tiles nobody needs
+const KLANG_VALLEY: [[number, number], [number, number]] = [[2.6, 101.2], [3.7, 102.0]]
+
 function Drawn({ positions, color, weight, opacity = 0.9 }: { positions: [number, number][]; color: string; weight: number; opacity?: number }) {
   const ref = useRef<L.Polyline>(null)
   useEffect(() => {
@@ -99,7 +103,7 @@ type Sort = keyof typeof SORTS
 const gmaps = (a: [number, number], b: [number, number], mode: 'transit' | 'driving' | 'walking') => `https://www.google.com/maps/dir/?api=1&origin=${a[0]},${a[1]}&destination=${b[0]},${b[1]}&travelmode=${mode}`
 
 export default function MapPage() {
-  const { st, set, toast } = useApp()
+  const { st, set, toast, sync } = useApp()
   const layout = useLayout()
   const phone = layout === 'phone', desk = layout === 'desktop'
   const [sel, setSel] = useState('')
@@ -124,16 +128,17 @@ export default function MapPage() {
   const [me, setMe] = useState<{ lat: number; lng: number; acc: number } | null>(null)
   const [locating, setLocating] = useState(false)
   const { lost } = useAuto()
+  const rv = useRush() // changes when a typical rush-hour time arrives
   const n = headcount(st.tenants, st.settings)
 
   const wps = st.workplaces.filter((w) => w.active && w.lat != null)
   const info = useMemo(() => st.properties.map((p) => {
     const here = p.lat != null
-    const wd = wps.map((w) => ({ w, km: here ? haversine([p.lat!, p.lng!], [w.lat!, w.lng!]) / 1000 : undefined, drive: st.commutes[ckey(p.id, w.id, 'driving')] }))
-    const drives = wd.flatMap((x) => (x.drive ? [x.drive.minutes] : []))
+    const wd = wps.map((w) => ({ w, km: here ? haversine([p.lat!, p.lng!], [w.lat!, w.lng!]) / 1000 : undefined, drive: st.commutes[ckey(p.id, w.id, 'driving')], rush: getRush(ckey(p.id, w.id, 'driving'), st.commutes[ckey(p.id, w.id, 'driving')]?.sig) }))
+    const drives = wd.flatMap((x) => (x.drive ? [typicalMin(x.drive, x.rush)] : []))
     return { p, here, near: nearestStations(p, st.stations, 3), wd, total: wd.reduce((a, x) => a + (x.km ?? 0), 0), per: costOf(p, st.settings, n).perTenant,
-      longest: drives.length ? Math.max(...drives) : undefined, gap: drives.length > 1 ? Math.max(...drives) - Math.min(...drives) : undefined }
-  }), [st.properties, st.workplaces, st.commutes, st.stations, st.settings, n]) // eslint-disable-line react-hooks/exhaustive-deps
+      peak: wd.some((x) => x.rush), longest: drives.length ? Math.max(...drives) : undefined, gap: drives.length > 1 ? Math.max(...drives) - Math.min(...drives) : undefined }
+  }), [st.properties, st.workplaces, st.commutes, st.stations, st.settings, n, rv]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const shown = info.filter((r) => matches(r.p, f))
   const groups = useMemo(() => {
@@ -246,14 +251,14 @@ export default function MapPage() {
         <div className="mt-2 text-sm text-ink/60">{p.address ? <span className="shimmer">Looking up this address…</span> : 'No address yet.'} <button className="underline" onClick={(e) => { e.stopPropagation(); startPick('p:' + p.id) }}>Set on map</button></div>
       ) : <>
         <div className="mt-3 space-y-2 text-sm">
-          {wd.map(({ w, km, drive }) => (
+          {wd.map(({ w, km, drive, rush }) => (
             <div key={w.id}>
               <div className="flex items-center gap-2"><i className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: w.color }} /><span className="min-w-0 flex-1 truncate">{w.name}</span>
-                <span className="shrink-0 tabular-nums">{drive ? <><b><Count value={drive.minutes} /></b> min · {drive.distKm?.toFixed(1)} km</> : <span className="text-ink/50">{km!.toFixed(1)} km straight</span>}</span></div>
-              <div className="bar mt-1"><i style={{ width: `${drive ? Math.min(100, (drive.minutes / 60) * 100) : 0}%`, background: driveTone(drive?.minutes) }} /></div>
+                <span className="shrink-0 tabular-nums">{drive ? <><b>{rush ? range(rush.free, rush.toWork) : <Count value={drive.minutes} />}</b> min · {drive.distKm?.toFixed(1)} km</> : <span className="text-ink/50">{km!.toFixed(1)} km straight</span>}</span></div>
+              <div className="bar mt-1"><i style={{ width: `${drive ? Math.min(100, (typicalMin(drive, rush) / 60) * 100) : 0}%`, background: driveTone(drive && typicalMin(drive, rush)) }} /></div>
             </div>))}
           {!wd.length && <div className="text-ink/60">No workplace locations yet.</div>}
-          {wd.some((x) => x.drive) && <div className="text-[10px] text-ink/40">Drive times assume no traffic.</div>}
+          {wd.some((x) => x.drive) && <div className="text-[10px] text-ink/40">{wd.some((x) => x.rush) ? `Empty road to typical traffic, arriving by ${wd.find((x) => x.rush)?.rush?.arrive} (a TomTom estimate).` : 'Drive times assume no traffic.'}</div>}
         </div>
         <div className="mt-3 space-y-1.5 border-t border-ink/10 pt-2 text-sm">
           {near.map(({ s, d }) => { const w = st.walk[`${p.id}|${s.id}`]; return (
@@ -318,8 +323,8 @@ export default function MapPage() {
         </div>}
         <div className="mx-stage relative">
           <div className="mx-mapbox h-[58dvh] min-h-[300px] overflow-hidden rounded-3xl shadow-lg ring-1 ring-black/5 lg:h-[calc(100dvh-9.5rem)]" style={{ cursor: pick ? 'crosshair' : undefined }}>
-            <MapContainer ref={map} center={[3.12, 101.66]} zoom={12} className="h-full w-full">
-              <TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> contributors' url="https://tile.openstreetmap.org/{z}/{x}/{y}.png" />
+            <MapContainer ref={map} center={[3.12, 101.66]} zoom={12} minZoom={10} maxZoom={17} maxBounds={KLANG_VALLEY} maxBoundsViscosity={0.9} className="h-full w-full">
+              <TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> contributors' keepBuffer={4} maxZoom={17} url={sync === 'local' ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' : '/tiles/{z}/{x}/{y}.png'} />
               <View points={points} focus={cur?.here ? [cur.p.lat!, cur.p.lng!] : undefined} coverRef={coverRef} autoRef={autoRef} onUserMove={() => !desk && setMoved(true)} />
               {pick && <Picker on={place} />}
               {cur?.here && cur.near.map(({ s }) => { const l = line('s' + s.id); return l ? <Drawn key={sig + 's' + s.id} positions={l} color={KINDS[s.kind]} weight={4} opacity={0.85} /> : <Polyline key={'f' + s.id} positions={[[cur.p.lat!, cur.p.lng!], [s.lat, s.lng]]} pathOptions={{ color: KINDS[s.kind], weight: 2, opacity: 0.4, dashArray: '3 6' }} /> })}
@@ -399,6 +404,7 @@ function useBottom<T extends HTMLElement>() {
 
 /** The card over the map: drive, walk and train for each workplace. */
 function Details({ p, wps, st, leg, onClose, inline, onMove }: { p: Property; wps: Workplace[]; st: AppState; leg: (k: string) => Leg | undefined; onClose: () => void; inline?: boolean; onMove?: () => void }) {
+  useRush() // redraw when a rush-hour time arrives
   const walkTxt = (k: string, straight: number) => { const l = leg(k); return l ? `${metres(l.m)} walk` : `${metres(straight)} straight` }
   const link = safeUrl(p.url)
   return (
@@ -410,14 +416,15 @@ function Details({ p, wps, st, leg, onClose, inline, onMove }: { p: Property; wp
         <div className="flex shrink-0 gap-1.5">{onMove && <button className="btn py-0.5" onClick={onMove}>Move pin</button>}{link && <a className="btn py-0.5" href={link} target="_blank" rel="noreferrer">Listing ↗</a>}<button className="btn py-0.5" onClick={onClose} aria-label="Close details">✕</button></div></div>
       <div className="space-y-3">
         {wps.map((w, wi) => {
-          const d = st.commutes[ckey(p.id, w.id, 'driving')], wk = st.commutes[ckey(p.id, w.id, 'walking')], o = trainRoute(p, w, st.stations)
+          const d = st.commutes[ckey(p.id, w.id, 'driving')], rush = getRush(ckey(p.id, w.id, 'driving'), d?.sig), wk = st.commutes[ckey(p.id, w.id, 'walking')], o = trainRoute(p, w, st.stations)
           const who = st.tenants.filter((t) => t.workplaceId === w.id && st.settings.pool.includes(t.status)).map((t) => t.name).join(', ')
           const from: [number, number] = [p.lat!, p.lng!], to: [number, number] = [w.lat!, w.lng!]
           return (
             <div key={w.id} className="rise rounded-2xl bg-black/[.04] p-3 text-sm" style={{ animationDelay: `${wi * 80}ms` }}>
               <div className="mb-2 flex items-center gap-2 font-medium"><i className="h-2.5 w-2.5 rounded-sm" style={{ background: w.color }} />{w.name}{who && <span className="text-xs font-normal text-ink/50">{who}</span>}</div>
               <div className="grid grid-cols-[4.5rem_1fr] gap-x-2 gap-y-1">
-                <span className="text-ink/55">Drive</span><span>{d ? <><b>{mins(d.minutes)}</b> · {d.distKm?.toFixed(1)} km <span className="text-xs text-ink/45">no traffic</span></> : <span className="shimmer">calculating…</span>}</span>
+                <span className="text-ink/55">Drive</span><span>{d ? rush ? <><b>{range(rush.free, rush.toWork)} min</b> arriving by {rush.arrive} · {d.distKm?.toFixed(1)} km <span className="text-xs text-ink/45">empty road to typical traffic</span></> : <><b>{mins(d.minutes)}</b> · {d.distKm?.toFixed(1)} km <span className="text-xs text-ink/45">no traffic</span></> : <span className="shimmer">calculating…</span>}</span>
+                {rush && <><span className="text-ink/55">Drive home</span><span><b>{range(rush.homeFree, rush.home)} min</b> leaving {rush.leave} <span className="text-xs text-ink/45">empty road to typical traffic</span></span></>}
                 {wk && wk.minutes <= 30 && <><span className="text-ink/55">Walk</span><span><b>{mins(wk.minutes)}</b> · {wk.distKm?.toFixed(1)} km</span></>}
                 <span className="text-ink/55">Train</span>
                 <span>{o === undefined ? <span className="text-ink/50">no station data</span> : o === null ? <span className="text-ink/60">No train route found within 2 changes of the nearest stations.</span> : <Steps o={o} w={w} walkTxt={walkTxt} />}</span>
@@ -427,7 +434,7 @@ function Details({ p, wps, st, leg, onClose, inline, onMove }: { p: Property; wp
         })}
         {!wps.length && <div className="text-sm text-ink/60">Add workplace locations to see routes.</div>}
       </div>
-      <p className="mt-2 text-[11px] text-ink/50">Train routes use station lines only; no journey time is estimated. Drive times assume empty roads. “Straight” means the walking route hasn't loaded.</p>
+      <p className="mt-2 text-[11px] text-ink/50">Train routes use station lines only; no journey time is estimated. Drive times assume empty roads unless shown as a range to typical rush-hour traffic (a TomTom estimate, not live traffic). “Straight” means the walking route hasn't loaded.</p>
     </section>)
 }
 

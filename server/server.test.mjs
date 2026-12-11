@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createApp, gate } from './index.mjs'
+import { nextTypicalDay, peakTimes } from './traffic.mjs'
 import { fromCsv, parseCsv, toCsv } from './csv.mjs'
 import { TABLES } from './db.mjs'
 
@@ -119,5 +120,68 @@ describe('server', () => {
     let last = 0
     for (let i = 0; i < 10; i++) last = (await call('/api/state', {}, 'guess' + i)).status
     expect(last).toBe(429)
+  })
+})
+
+describe('map tile cache', () => {
+  let dir, srv, base, calls
+  const png = Buffer.from('89504e470d0a1a0a', 'hex')
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'rf-tiles-')); calls = []
+    const fetchTile = async (u) => { calls.push(u); return new Response(png, { headers: { 'content-type': 'image/png' } }) }
+    srv = createApp({ dataDir: join(dir, 'db'), accessCode: 'x', tilesDir: join(dir, 'tiles'), fetchTile })
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r)); base = `http://127.0.0.1:${srv.address().port}`
+  })
+  afterAll(() => { srv.close(); rmSync(dir, { recursive: true, force: true }) })
+
+  it('fetches a Klang Valley tile once, then serves it from disk', async () => {
+    const a = await fetch(base + '/tiles/12/3205/2012.png'), b = await fetch(base + '/tiles/12/3205/2012.png')
+    expect(a.status).toBe(200); expect(a.headers.get('content-type')).toBe('image/png')
+    expect(Buffer.from(await b.arrayBuffer())).toEqual(png)
+    expect(calls).toEqual(['https://tile.openstreetmap.org/12/3205/2012.png'])
+  })
+  it('refuses tiles outside the Klang Valley, outside zoom 8-17, and anything that is not a tile', async () => {
+    for (const p of ['/tiles/12/0/0.png', '/tiles/3/4/2.png', '/tiles/18/102000/65000.png', '/tiles/12/3205/2012.png.evil']) expect((await fetch(base + p)).status).toBe(404)
+    expect(calls.length).toBe(1) // none of those reached OpenStreetMap
+  })
+  it('stays under its size limit by deleting the oldest tiles', async () => {
+    const small = mkdtempSync(join(tmpdir(), 'rf-cap-')), big = Buffer.alloc(60, 1)
+    const app = createApp({ dataDir: join(small, 'db'), tilesDir: join(small, 'tiles'), tileCapBytes: 100, fetchTile: async () => new Response(big, { headers: { 'content-type': 'image/png' } }) })
+    await new Promise((r) => app.listen(0, '127.0.0.1', r)); const b = `http://127.0.0.1:${app.address().port}`
+    for (const y of [2012, 2013, 2014, 2015]) await fetch(`${b}/tiles/12/3205/${y}.png`)
+    const left = readdirSync(join(small, 'tiles', '12', '3205'))
+    expect(left.length).toBeLessThanOrEqual(1) // 4 x 60 bytes would be 240; the limit is 100
+    app.close(); rmSync(small, { recursive: true, force: true })
+  })
+})
+
+describe('rush-hour drive times (TomTom)', () => {
+  const summary = (typical, free, h) => new Response(JSON.stringify({ routes: [{ summary: { travelTimeInSeconds: 1, noTrafficTravelTimeInSeconds: free * 60, historicTrafficTravelTimeInSeconds: typical * 60, ...h } }] }))
+  it('picks a Tuesday to Thursday at least two days ahead', () => {
+    for (const iso of ['2026-12-11T10:00:00Z', '2026-12-13T22:00:00Z', '2027-01-04T01:00:00Z']) {
+      const d = nextTypicalDay(new Date(iso)); expect([2, 3, 4]).toContain(new Date(d + 'T00:00:00Z').getUTCDay())
+      expect(Date.parse(d + 'T00:00:00+08:00')).toBeGreaterThan(Date.parse(iso) + 36e5 * 24)
+    }
+  })
+  it('asks to arrive by 8:00 and to leave at 6 pm, and reports empty-road and typical minutes', async () => {
+    const urls = [], fetchImpl = async (u) => { urls.push(new URL(u)); return urls.at(-1).searchParams.has('arriveAt') ? summary(29, 15) : summary(24, 14) }
+    const r = await peakTimes({ key: 'k', from: { lat: 3.1, lng: 101.6 }, to: { lat: 3.2, lng: 101.7 }, fetchImpl, now: new Date('2026-12-11T10:00:00Z') })
+    expect(r).toMatchObject({ toWork: 29, free: 15, home: 24, homeFree: 14, arrive: '08:00', leave: '18:00' })
+    const [a, b] = urls.sort((x, y) => +y.searchParams.has('arriveAt') - +x.searchParams.has('arriveAt'))
+    expect(a.pathname).toContain('/3.1,101.6:3.2,101.7/'); expect(a.searchParams.get('arriveAt')).toBe(`${r.day}T08:00:00+08:00`)
+    expect(b.pathname).toContain('/3.2,101.7:3.1,101.6/'); expect(b.searchParams.get('departAt')).toBe(`${r.day}T18:00:00+08:00`)
+    expect(a.searchParams.get('computeTravelTimeFor')).toBe('all')
+  })
+  it('stays off without a key, never leaks the key, and keeps nothing on disk', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rf-traffic-'))
+    const mk = (extra) => { const a = createApp({ dataDir: dir, ...extra }); return new Promise((r) => a.listen(0, '127.0.0.1', () => r(a))) }
+    const post = (a) => fetch(`http://127.0.0.1:${a.address().port}/api/traffic`, { method: 'POST', body: JSON.stringify({ from: { lat: 3.1, lng: 101.6 }, to: { lat: 3.2, lng: 101.7 } }) })
+    const off = await mk({}); const r0 = await post(off); expect(r0.status).toBe(503); expect((await r0.json()).code).toBe('off'); off.close()
+    const on = await mk({ tomtomKey: 'SECRET-KEY', trafficFetch: async () => summary(30, 20) })
+    const r1 = await post(on); expect(r1.status).toBe(200); expect((await r1.json()).toWork).toBe(30); on.close()
+    expect(readdirSync(dir)).toEqual([]) // TomTom's terms forbid storing results
+    const bad = await mk({ tomtomKey: 'SECRET-KEY', trafficFetch: async () => new Response('{}', { status: 403 }) })
+    const rb = await post(bad); const txt = await rb.text(); expect(txt).not.toContain('SECRET-KEY'); expect(JSON.parse(txt).code).toBe('refused'); bad.close()
+    rmSync(dir, { recursive: true, force: true })
   })
 })

@@ -1,4 +1,5 @@
 import type { Furnishing, Saved } from '../types'
+import type { Rush } from './rush'
 
 const KEY = 'rentfriend-code'
 export const getCode = () => localStorage.getItem(KEY) ?? ''
@@ -14,6 +15,7 @@ export function takeInvite(): string {
 export const inviteLink = () => getCode() ? `${location.origin}${location.pathname}#join=${encodeURIComponent(getCode())}` : ''
 export class Conflict extends Error { rev = 0 }
 export class NoServer extends Error {}
+export class TrafficOff extends Error { code = '' } // 'off' = no key on the server, 'refused' = TomTom rejected it, 'busy' = TomTom did not answer
 
 const send = (path: string, init: RequestInit = {}) =>
   fetch('/api' + path, { signal: AbortSignal.timeout(20000), ...init, headers: { 'x-access-code': getCode(), 'content-type': 'application/json' } })
@@ -53,6 +55,12 @@ export const api = {
     if (r.status === 400) return { outcome: 'refused', message: j.error }
     if (r.status === 429) return { outcome: 'busy', message: j.error }
     if (!r.ok) throw new Error(j.error ?? 'Preview failed')
+    return j
+  },
+  async traffic(from: { lat: number; lng: number }, to: { lat: number; lng: number }): Promise<Rush> {
+    const r = await call('/traffic', { method: 'POST', body: JSON.stringify({ from, to }) }), j = await body(r)
+    if (r.status === 503) throw Object.assign(new TrafficOff(j.error), { code: j.code as string })
+    if (!r.ok) throw new Error(j.error ?? 'Could not get rush-hour times')
     return j
   },
   async csv(table: string): Promise<Blob> { const r = await call('/csv/' + table); if (!r.ok) throw new Error('Download failed'); return r.blob() },

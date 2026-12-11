@@ -4,7 +4,7 @@ import { centredIndex, scrollToCentre, settleSelection } from '../lib/strip'
 import { prefersReducedMotion } from '../lib/useLayout'
 import type { Property } from '../types'
 
-export interface StripItem { p: Property; per: number; longest?: number }
+export interface StripItem { p: Property; per: number; longest?: number; peak?: boolean }
 
 /**
  * A row of listing cards over the map. Swiping is plain CSS scroll-snap (the browser does the physics, so it feels
@@ -52,7 +52,7 @@ export function CardStrip({ items, selected, onSelect, onOpen, onStar, hidden }:
   if (!items.length) return null
   return (
     <ul ref={box} className="cstrip" aria-label="Listings on the map" data-hidden={hidden || undefined} inert={hidden}>
-      {items.map(({ p, per, longest }) => {
+      {items.map(({ p, per, longest, peak }) => {
         const on = p.id === selected
         return (
           <li key={p.id} className="cstrip-card" data-on={on || undefined}>
@@ -63,7 +63,7 @@ export function CardStrip({ items, selected, onSelect, onOpen, onStar, hidden }:
               <span className="mt-1.5 flex items-end gap-3">
                 <span><b className="text-lg tabular-nums">{rm0(per)}</b><span className="text-[11px] text-ink/50"> /person</span></span>
                 <span className="text-xs text-ink/55 tabular-nums">{rm0(p.rent)}/mo</span>
-                {longest != null && <span className="ml-auto text-xs text-ink/55">≤ {mins(longest)} drive</span>}
+                {longest != null && <span className="ml-auto text-xs text-ink/55">≤ {mins(longest)} drive{peak ? ' at rush hour' : ''}</span>}
               </span>
               {on && <span className="mt-1 block text-[11px] font-semibold text-signal">Tap again for details</span>}
             </button>
