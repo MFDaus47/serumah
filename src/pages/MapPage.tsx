@@ -7,7 +7,7 @@ import 'react-leaflet-cluster/dist/assets/MarkerCluster.Default.css'
 import { useApp } from '../store'
 import { useAuto } from '../lib/auto'
 import { Count, CoordPaste, Switch, Tags } from '../ui'
-import { ckey, costOf, driveTone, haversine, headcount, metres, mins, nearestStations, rm0, safeUrl, trainRoute, type TrainRoute } from '../lib/calc'
+import { ckey, costOf, driveTone, haversine, headcount, liveWorkplaces, metres, mins, nearestStations, rm0, safeUrl, trainRoute, type TrainRoute } from '../lib/calc'
 import { KINDS, LINE_KIND, TAG, route } from '../lib/geo'
 import { HOUSE_PATH, PIN_BOX, listingClusterHtml, listingPinHtml, paintPin, pinView } from '../lib/pins'
 import { NO_FILTERS, matches, roomsLabel, type Filters } from '../lib/filters'
@@ -136,14 +136,15 @@ export default function MapPage() {
   useEffect(() => { const t = setTimeout(() => introEl.current?.classList.remove('intro'), 2400); return () => clearTimeout(t) }, []) // pins animate in once; see .intro in index.css
   const n = headcount(st.tenants, st.settings)
 
-  const wps = st.workplaces.filter((w) => w.active && w.lat != null)
+  const live = liveWorkplaces(st.workplaces, st.tenants, st.settings)
+  const wps = live.filter((w) => w.lat != null)
   const info = useMemo(() => st.properties.map((p) => {
     const here = p.lat != null
     const wd = wps.map((w) => ({ w, km: here ? haversine([p.lat!, p.lng!], [w.lat!, w.lng!]) / 1000 : undefined, drive: st.commutes[ckey(p.id, w.id, 'driving')], rush: getRush(ckey(p.id, w.id, 'driving'), st.commutes[ckey(p.id, w.id, 'driving')]?.sig) }))
     const drives = wd.flatMap((x) => (x.drive ? [typicalMin(x.drive, x.rush)] : []))
     return { p, here, near: nearestStations(p, st.stations, 3), wd, total: wd.reduce((a, x) => a + (x.km ?? 0), 0), per: costOf(p, st.settings, n).perTenant,
       peak: wd.some((x) => x.rush), longest: drives.length ? Math.max(...drives) : undefined, gap: drives.length > 1 ? Math.max(...drives) - Math.min(...drives) : undefined }
-  }), [st.properties, st.workplaces, st.commutes, st.stations, st.settings, n, rv]) // eslint-disable-line react-hooks/exhaustive-deps
+  }), [st.properties, st.workplaces, st.tenants, st.commutes, st.stations, st.settings, n, rv]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const shown = info.filter((r) => matches(r.p, f))
   const groups = useMemo(() => {
@@ -235,7 +236,7 @@ export default function MapPage() {
   }
 
   // only ask for a spot when the automatic address search cannot do it (no address, an unconfirmed one, or not found)
-  const missingW = st.workplaces.filter((w) => w.active && w.lat == null && (!w.address || /confirm/i.test(w.address) || lost.includes(w.name)))
+  const missingW = live.filter((w) => w.lat == null && (!w.address || /confirm/i.test(w.address) || lost.includes(w.name)))
 
   const details = cur?.here && <Details key={cur.p.id} p={cur.p} wps={wps} st={st} leg={leg} onClose={() => setSel('')} inline={!desk} onMove={phone ? () => startPick('p:' + cur.p.id) : undefined} />
   const card = ({ p, near, wd, per }: (typeof info)[0], i: number) => (

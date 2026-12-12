@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { useApp } from '../store'
-import { ckey, nearestStations } from './calc'
+import { ckey, liveWorkplaces, nearestStations } from './calc'
 import { geocode, reverseArea, route } from './geo'
 import { api, NoServer, TrafficOff } from './api'
 import { getRush, putRush, rushKey } from './rush'
@@ -41,7 +41,8 @@ export function useAutomation() {
         const s = get() // always the latest state, even right after a background write
         let cur = '' // the job in flight: if it throws, it is marked failed so it is not retried in a loop
         try {
-          const g = [...s.workplaces.map((x) => ({ ...x, k: 'w' as const })), ...s.properties.map((x) => ({ ...x, k: 'p' as const }))]
+          const live = liveWorkplaces(s.workplaces, s.tenants, s.settings) // nobody going there, nothing to look up or route
+          const g = [...live.map((x) => ({ ...x, k: 'w' as const })), ...s.properties.map((x) => ({ ...x, k: 'p' as const }))]
             .find((x) => x.lat == null && x.address && !/confirm/i.test(x.address) && !failed.has(`g|${x.id}|${x.address}`))
           if (g) {
             cur = `g|${g.id}|${g.address}`; setStatus(`Locating ${g.name}…`)
@@ -63,7 +64,7 @@ export function useAutomation() {
             else failed.add(cur)
             continue
           }
-          const job = s.properties.filter((p) => p.status !== 'Rejected' && p.lat != null).flatMap((p) => s.workplaces.filter((w) => w.active && w.lat != null).flatMap((w) =>
+          const job = s.properties.filter((p) => p.status !== 'Rejected' && p.lat != null).flatMap((p) => live.filter((w) => w.lat != null).flatMap((w) =>
             (['walking', 'driving'] as Mode[]).map((m) => ({ p, w, m, key: ckey(p.id, w.id, m), sg: sig(p.lat, p.lng, w.lat, w.lng) })))
           ).find((j) => { const c = s.commutes[j.key]; return c?.source !== 'manual' && c?.sig !== j.sg && !failed.has(j.key + j.sg) })
           if (job) {
@@ -73,7 +74,7 @@ export function useAutomation() {
             set((x) => ({ commutes: { ...x.commutes, [job.key]: c } }), true); await sleep(500); continue
           }
           // Typical rush-hour time from TomTom. Kept in memory only (their terms forbid storing it), so each visit asks again.
-          const tj = trafficStop ? undefined : s.properties.filter((p) => p.status !== 'Rejected' && p.lat != null).flatMap((p) => s.workplaces.filter((w) => w.active && w.lat != null).map((w) => ({ p, w, key: ckey(p.id, w.id, 'driving') })))
+          const tj = trafficStop ? undefined : s.properties.filter((p) => p.status !== 'Rejected' && p.lat != null).flatMap((p) => live.filter((w) => w.lat != null).map((w) => ({ p, w, key: ckey(p.id, w.id, 'driving') })))
             .find((j) => { const c = s.commutes[j.key]; return c && c.source !== 'manual' && !getRush(j.key, c.sig) && !failed.has('t|' + rushKey(j.key, c.sig)) })
           if (tj) {
             const c = s.commutes[tj.key]; cur = 't|' + rushKey(tj.key, c.sig); setStatus(`Rush-hour time ${tj.p.name} → ${tj.w.name}…`)
@@ -88,7 +89,7 @@ export function useAutomation() {
             }
             continue
           }
-          const wj = s.properties.filter((p) => p.lat != null).map((p) => ({ p, n: nearestStations(p, s.stations, 1)[0] })).find((j) => j.n && s.walk[`${j.p.id}|${j.n.s.id}`]?.sig !== sig(j.p.lat, j.p.lng) && !failed.has(`s|${j.p.id}|${j.n.s.id}|${sig(j.p.lat, j.p.lng)}`))
+          const wj = s.properties.filter((p) => p.status !== 'Rejected' && p.lat != null).map((p) => ({ p, n: nearestStations(p, s.stations, 1)[0] })).find((j) => j.n && s.walk[`${j.p.id}|${j.n.s.id}`]?.sig !== sig(j.p.lat, j.p.lng) && !failed.has(`s|${j.p.id}|${j.n.s.id}|${sig(j.p.lat, j.p.lng)}`))
           if (wj) {
             const k = `${wj.p.id}|${wj.n!.s.id}`, sg = sig(wj.p.lat, wj.p.lng); cur = `s|${k}|${sg}`
             setStatus(`Walking route to ${wj.n!.s.name}…`)
@@ -104,6 +105,6 @@ export function useAutomation() {
       }
       running.current = false
     })()
-  }, [st.workplaces, st.properties, tick]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [st.workplaces, st.properties, st.tenants, st.settings.pool, tick]) // eslint-disable-line react-hooks/exhaustive-deps
   return { status, lost, retry: () => { failed.clear(); missed.clear(); trafficStop = null; setLost([]); setTick((n) => n + 1) } }
 }
