@@ -33,6 +33,7 @@ export interface Station { id: string; name: string; kind: StationKind; kinds?: 
 
 export interface Settings {
   allowance: number; start: string; end: string; utilities: number; internet: number
+  changeMin: number // minutes to walk between platforms when changing trains; the timetable data does not include it
   headcount: number | null // null = size of the participating group
   pool: TenantStatus[] // statuses counted as participating
   roomB: { rent: number; utilities: number; internet: number; deposit: number; advance: number }

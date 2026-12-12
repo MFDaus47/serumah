@@ -15,6 +15,7 @@ import { visibleCentreShift, type Snap, type SnapHeights } from '../lib/sheet'
 import { prefersReducedMotion, useLayout } from '../lib/useLayout'
 import { BottomSheet } from '../map/BottomSheet'
 import { CardStrip } from '../map/CardStrip'
+import { timedTrip, type TimedTrip } from '../lib/timetable'
 import { getRush, range, typicalMin, useRush } from '../lib/rush'
 import { FilterChips } from '../map/FilterChips'
 import type { AppState, Property, Station, Workplace } from '../types'
@@ -418,7 +419,7 @@ function Details({ p, wps, st, leg, onClose, inline, onMove }: { p: Property; wp
         <div className="flex shrink-0 gap-1.5">{onMove && <button className="btn py-0.5" onClick={onMove}>Move pin</button>}{link && <a className="btn py-0.5" href={link} target="_blank" rel="noreferrer">Listing ↗</a>}<button className="btn py-0.5" onClick={onClose} aria-label="Close details">✕</button></div></div>
       <div className="space-y-3">
         {wps.map((w, wi) => {
-          const d = st.commutes[ckey(p.id, w.id, 'driving')], rush = getRush(ckey(p.id, w.id, 'driving'), d?.sig), wk = st.commutes[ckey(p.id, w.id, 'walking')], o = trainRoute(p, w, st.stations)
+          const d = st.commutes[ckey(p.id, w.id, 'driving')], rush = getRush(ckey(p.id, w.id, 'driving'), d?.sig), wk = st.commutes[ckey(p.id, w.id, 'walking')], o = trainRoute(p, w, st.stations), tt = o ? timedTrip(o.a.id, o.b.id, { changeMin: st.settings.changeMin }) : null
           const who = st.tenants.filter((t) => t.workplaceId === w.id && st.settings.pool.includes(t.status)).map((t) => t.name).join(', ')
           const from: [number, number] = [p.lat!, p.lng!], to: [number, number] = [w.lat!, w.lng!]
           return (
@@ -429,15 +430,36 @@ function Details({ p, wps, st, leg, onClose, inline, onMove }: { p: Property; wp
                 {rush && <><span className="text-ink/55">Drive home</span><span><b>{range(rush.homeFree, rush.home)} min</b> leaving {rush.leave} <span className="text-xs text-ink/45">empty road to typical traffic</span></span></>}
                 {wk && wk.minutes <= 30 && <><span className="text-ink/55">Walk</span><span><b>{mins(wk.minutes)}</b> · {wk.distKm?.toFixed(1)} km</span></>}
                 <span className="text-ink/55">Train</span>
-                <span>{o === undefined ? <span className="text-ink/50">no station data</span> : o === null ? <span className="text-ink/60">No train route found within 2 changes of the nearest stations.</span> : <Steps o={o} w={w} walkTxt={walkTxt} />}</span>
+                <span>{o === undefined ? <span className="text-ink/50">no station data</span> : o === null ? <span className="text-ink/60">No train route found within 2 changes of the nearest stations.</span> : tt ? <TimedSteps o={o} tt={tt} w={w} walkTxt={walkTxt} walkMin={(k) => { const l = leg(k); return l ? l.m / 80 : undefined }} changeMin={st.settings.changeMin} /> : <Steps o={o} w={w} walkTxt={walkTxt} />}</span>
               </div>
               <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs [&>a]:py-1"><a className="text-signal hover:underline" href={gmaps(from, to, 'transit')} target="_blank" rel="noreferrer">Transit times in Google Maps ↗</a><a className="text-signal hover:underline" href={gmaps(from, to, 'driving')} target="_blank" rel="noreferrer">Traffic ↗</a></div>
             </div>)
         })}
         {!wps.length && <div className="text-sm text-ink/60">Add workplace locations to see routes.</div>}
       </div>
-      <p className="mt-2 text-[11px] text-ink/50">Train routes use station lines only; no journey time is estimated. Drive times assume empty roads unless shown as a range to typical rush-hour traffic (a TomTom estimate, not live traffic). “Straight” means the walking route hasn't loaded.</p>
+      <p className="mt-2 text-[11px] text-ink/50">Train times come from the published weekday timetable at about 07:30 (Prasarana, via data.gov.my, CC BY 4.0). They are not live, so delays are not included, and only LRT, MRT and Monorail have them: KTM and ERL show the route only. A change allows the minutes set on the Costs page. Drive times assume empty roads unless shown as a range to typical rush-hour traffic (a TomTom estimate, not live traffic). “Straight” means the walking route hasn't loaded.</p>
     </section>)
+}
+
+/** The same journey with times from the timetable: how long in the train, how long you wait, and the change allowance. */
+function TimedSteps({ o, tt, w, walkTxt, walkMin, changeMin }: { o: TrainRoute; tt: TimedTrip; w: Workplace; walkTxt: (k: string, straight: number) => string; walkMin: (k: string) => number | undefined; changeMin: number }) {
+  const a = walkMin('s' + o.a.id), b = walkMin('b' + w.id), n = (x: number) => Number.isInteger(x) ? x : x.toFixed(1) // walking at 80 m a minute (4.8 km/h)
+  const c = (k: number): React.CSSProperties => ({ '--i': k, '--c': '#94a3b8' } as React.CSSProperties)
+  return (
+    <div>
+      <div className="text-sm"><b>{Math.round(tt.total)} min</b> on trains <span className="text-xs text-ink/45">· up to {Math.round(tt.totalMax)} if you just miss it</span></div>
+      {a != null && b != null && <div className="text-xs text-ink/55">Door to door about {Math.round(tt.total + a + b)} min with the walks</div>}
+      <div className="steps">
+        <div className="step walk" style={c(0)}><b className="node" /><span>Walk {walkTxt('s' + o.a.id, o.dA).replace(' walk', '')} to <b>{o.a.name}</b> <Tags s={o.a} /></span></div>
+        {tt.legs.map((l, k) => (
+          <Fragment key={k}>
+            <div className="step ride" style={{ '--i': 1 + 2 * k, '--c': '#' + l.color } as React.CSSProperties}><b className="node" /><span className="text-xs text-ink/60">Wait about {n(l.wait)} min (a train every {n(l.waitMax)}), then ride the <b className="text-ink">{l.line}</b> for {l.stops} {l.stops === 1 ? 'stop' : 'stops'}, {Math.round(l.ride)} min</span></div>
+            <div className="step" style={{ '--i': 2 + 2 * k, '--c': k < tt.legs.length - 1 ? '#' + tt.legs[k + 1].color : '#94a3b8' } as React.CSSProperties}><b className="node" style={{ borderColor: '#' + l.color }} /><span>{k < tt.legs.length - 1 ? <>Change at <b>{l.to}</b> <span className="text-xs text-ink/45">allow {changeMin} min to walk between platforms</span></> : <>Get off at <b>{l.to}</b></>}</span></div>
+          </Fragment>))}
+        <div className="step walk" style={c(2 + 2 * tt.legs.length)}><b className="node" style={{ borderColor: w.color }} /><span>Walk {walkTxt('b' + w.id, o.dB).replace(' walk', '')} to <b>{w.name}</b></span></div>
+      </div>
+    </div>
+  )
 }
 
 /** The train route as a short timeline: walk, ride, change, ride, walk. */

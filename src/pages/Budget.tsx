@@ -42,6 +42,7 @@ export default function Budget() {
         <Field label="Allowance / person (RM)"><Num value={s.allowance} onChange={(v) => setS({ allowance: v ?? 0 })} /></Field>
         <Field label="Stay starts"><input className="inp" type="date" value={s.start} onChange={(e) => setS({ start: e.target.value })} /></Field>
         <Field label="Stay ends"><input className="inp" type="date" value={s.end} onChange={(e) => setS({ end: e.target.value })} /></Field>
+        <Field label="Change trains (min)"><Num value={s.changeMin} onChange={(v) => setS({ changeMin: v ?? 0 })} /></Field>
         <Field label="Utilities (RM/mo)"><Num value={s.utilities} onChange={(v) => setS({ utilities: v ?? 0 })} /></Field>
         <Field label="Internet (RM/mo)"><Num value={s.internet} onChange={(v) => setS({ internet: v ?? 0 })} /></Field>
         <Field label="People (blank = auto)"><Num value={s.headcount ?? undefined} onChange={(v) => setS({ headcount: v ? Math.max(1, Math.floor(v)) : null })} /></Field>

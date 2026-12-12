@@ -33,6 +33,12 @@ By default drive times assume empty roads. If you set `TOMTOM_KEY` in `.env` (a 
 
 TomTom's terms forbid storing or caching its results, so these times are never written to the CSV files, the server or browser storage. They are fetched again on each visit (2 requests per trip), which TomTom's free plan covers many times over. Without a key, nothing changes.
 
+## Train times
+
+The listing details show how long each train journey takes: time in the train, the average wait for the next train (half of the gap between trains), and a walking allowance for each change (Costs page, default 5 minutes, because the timetable has no platform-to-platform walking times). The numbers come from Prasarana's official timetable on data.gov.my (CC BY 4.0), for a weekday around 07:30. They are not live, so delays are not included. Only LRT, MRT and Monorail are covered; KTM Komuter and ERL show the route without times.
+
+The timetable is saved in `src/data/timetable.json`. Refresh it with `python scripts/build-timetable.py` (downloads an 80 KB zip, then prints which stations matched). The current feed says its service dates end on 31 Dec 2026, so refresh it when a newer one is published.
+
 ## What is saved where
 
 `data/` holds `properties.csv`, `tenants.csv`, `workplaces.csv` and `meta.json` (costs settings, saved scenarios, cached drive times). Each save writes a new file and swaps it in, so a crash cannot leave a half-written file. Two people saving at once: the second save is refused, the app loads the other person's version and says so; the app also checks for changes every 15 seconds.

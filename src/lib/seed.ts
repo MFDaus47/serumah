@@ -2,7 +2,7 @@ import stations from '../data/stations.json'
 import type { AppState, Station, Property, Settings, Tenant } from '../types'
 
 export const defaultSettings: Settings = {
-  allowance: 1200, start: '2027-02-01', end: '2027-07-16', utilities: 150, internet: 100,
+  allowance: 1200, changeMin: 5, start: '2027-02-01', end: '2027-07-16', utilities: 150, internet: 100,
   headcount: 5, pool: ['Confirmed', 'Likely', 'Conditional'],
   roomB: { rent: 700, utilities: 60, internet: 40, deposit: 700, advance: 350 },
 }
