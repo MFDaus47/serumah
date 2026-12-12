@@ -18,6 +18,14 @@ describe('buildReport', () => {
     expect(h).toContain('on trains') // the train time came from the timetable
     expect(h).not.toContain('<script')
   })
+  it('has no route for a workplace whose housemates are not participating', () => {
+    const s = st(), p = s.properties.find((x) => x.lat != null)!
+    const gone = s.workplaces[0]
+    s.tenants = s.tenants.map((t) => (t.workplaceId === gone.id ? { ...t, status: 'Not Participating' as const } : t))
+    const h = buildReport(p, s, real as Snapshot)
+    expect(h).not.toContain(gone.name)
+    expect(h).toContain(s.workplaces[1].name)
+  })
   it('leaves out the group’s private notes and status', () => {
     const s = st(), p = { ...s.properties[0], notes: 'SECRET-NOTE', status: 'Shortlisted' as const }
     const h = buildReport(p, s, real as Snapshot)

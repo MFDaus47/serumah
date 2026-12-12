@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { costOf, haversine, monthsBetween, nearestStations, safeUrl, trainRoute } from './calc'
+import { costOf, haversine, liveWorkplaces, monthsBetween, nearestStations, safeUrl, trainRoute } from './calc'
 import { areaName, parseCoords } from './geo'
 import { queries } from './auto'
 import { defaultSettings } from './seed'
-import type { Property, Station } from '../types'
+import type { Property, Station, Tenant } from '../types'
 
 const p = { rent: 1500, utilitiesIncluded: false, internetIncluded: false, arrangement: 'whole', depositSecurity: 1500, depositAdvance: 750, depositUtility: 200, otherCharges: 0, available: '' } as Property
 
@@ -51,4 +51,23 @@ describe('train routes', () => {
   })
   it('says null when no lines connect, undefined with no stations', () => { expect(trainRoute(at(3.10), at(3.50), [st[0], st[3]])).toBeNull(); expect(trainRoute(at(3.1), at(3.2), [])).toBeUndefined() })
   it('picks the nearest stations without repeats', () => expect(nearestStations(at(3.10), [...st, { ...st[0], id: 'a2' }], 3).map((x) => x.s.name)).toEqual(['A', 'B', 'C']))
+})
+
+describe('liveWorkplaces', () => {
+  const w = (id: string, active = true) => ({ id, active })
+  const t = (workplaceId: string, status: Tenant['status']) => ({ id: workplaceId + status, name: 'x', status, workplaceId, notes: '' }) as Tenant
+  it('drops a workplace when everyone assigned to it is out of the group', () => {
+    const out = liveWorkplaces([w('a'), w('b')], [t('a', 'Not Participating'), t('b', 'Confirmed')], defaultSettings)
+    expect(out.map((x) => x.id)).toEqual(['b'])
+  })
+  it('keeps it while at least one assigned housemate is in the group', () => {
+    expect(liveWorkplaces([w('a')], [t('a', 'Unlikely'), t('a', 'Likely')], defaultSettings)).toHaveLength(1)
+  })
+  it('keeps a workplace nobody is assigned to, and drops hidden ones', () => {
+    expect(liveWorkplaces([w('a'), w('h', false)], [], defaultSettings).map((x) => x.id)).toEqual(['a'])
+  })
+  it('follows the statuses ticked as participating', () => {
+    const s = { ...defaultSettings, pool: ['Unlikely' as const] }
+    expect(liveWorkplaces([w('a')], [t('a', 'Confirmed')], s)).toHaveLength(0)
+  })
 })

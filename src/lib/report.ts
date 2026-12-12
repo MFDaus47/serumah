@@ -2,7 +2,7 @@
 // It is a single self-contained web page (no script, no outside files) so it can be saved, emailed or printed to PDF.
 // Only numbers the app already has are used. Rush-hour drive times are not included: they are fetched live and never stored.
 import { around, CATS, type Snapshot } from './neighbourhood'
-import { ckey, costOf, headcount, metres, nearestStations, rm0, safeUrl, trainRoute } from './calc'
+import { ckey, costOf, headcount, liveWorkplaces, metres, nearestStations, rm0, safeUrl, trainRoute } from './calc'
 import { timedTrip } from './timetable'
 import type { AppState } from '../types'
 import type { Property } from '../types'
@@ -25,7 +25,7 @@ table{border-collapse:collapse;width:100%}td,th{padding:3px 0;vertical-align:top
 export function buildReport(p: Property, st: AppState, snap?: Snapshot, now = new Date()): string {
   const n = headcount(st.tenants, st.settings), c = costOf(p, st.settings, n)
   const has = p.lat != null && p.lng != null
-  const wps = st.workplaces.filter((w) => w.active && w.lat != null && w.lng != null)
+  const wps = liveWorkplaces(st.workplaces, st.tenants, st.settings).filter((w) => w.lat != null && w.lng != null)
   const link = safeUrl(p.url), photo = (p.photos ?? []).map(dataPhoto).find(Boolean)
   const row = (k: string, v: string) => `<tr><td class="k">${esc(k)}</td><td>${v}</td></tr>`
 

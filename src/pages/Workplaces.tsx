@@ -3,6 +3,7 @@ import { useApp, uid } from '../store'
 import type { Workplace } from '../types'
 import { Badge, Check, CoordPaste, Empty, Field, Modal, Num, Title, useBusy } from '../ui'
 import { geocode } from '../lib/geo'
+import { liveWorkplaces } from '../lib/calc'
 
 const blank = (): Workplace => ({ id: uid(), name: '', company: '', address: '', description: '', hours: '', active: true, color: '#34bbff' })
 
@@ -10,6 +11,7 @@ export default function Workplaces() {
   const { st, set, toast } = useApp()
   const [edit, setEdit] = useState<Workplace | null>(null)
   const { busy, err, run } = useBusy()
+  const live = new Set(liveWorkplaces(st.workplaces, st.tenants, st.settings).map((w) => w.id))
   const [msg, setMsg] = useState('')
   const save = () => {
     if (!edit!.name.trim()) return toast('Give the workplace a name first.', { tone: 'warn' })
@@ -27,11 +29,12 @@ export default function Workplaces() {
         {st.workplaces.map((w, i) => (
           <div key={w.id} className={`card lift rise relative overflow-hidden ${w.active ? '' : 'opacity-60'}`} style={{ animationDelay: `${i * 60}ms` }}>
             <div className="absolute inset-x-0 top-0 h-1.5" style={{ background: w.color }} />
-            <div className="flex items-center justify-between pt-1"><b className="text-lg">{w.name}</b>{!w.active && <Badge>inactive</Badge>}</div>
+            <div className="flex items-center justify-between pt-1"><b className="text-lg">{w.name}</b>{!w.active ? <Badge>inactive</Badge> : !live.has(w.id) && <Badge>nobody going</Badge>}</div>
             <div className="text-sm text-ink/50">{w.company}</div>
             <div className="mt-2 text-sm">{w.address}</div>
             <div className="mt-2 text-xs">{w.lat != null ? <span className="text-ink/60">📍 {w.lat.toFixed(5)}, {w.lng!.toFixed(5)}</span> : /confirm/i.test(w.address) ? <Badge tone="amber">needs an exact address</Badge> : <Badge tone="amber"><span className="shimmer">locating…</span></Badge>} {w.geo === 'auto' && <Badge tone="amber">auto-located, check it</Badge>}</div>
-            <div className="mt-2 text-sm text-ink/70">Housemates here: {st.tenants.filter((t) => t.workplaceId === w.id).map((t) => t.name).join(', ') || '—'}</div>
+            <div className="mt-2 text-sm text-ink/70">Housemates here: {st.tenants.filter((t) => t.workplaceId === w.id).map((t) => t.name + (st.settings.pool.includes(t.status) ? '' : ' (not in the group)')).join(', ') || '—'}</div>
+            {w.active && !live.has(w.id) && <div className="mt-1 text-xs text-ink/50">Left off the map and routes until someone here is back in the group.</div>}
             <div className="mt-3 flex flex-wrap gap-2"><button className="btn" onClick={() => { setEdit(w); setMsg('') }}>Edit</button>
               {w.lat != null && <button className="btn" onClick={() => { patch(w.id, { lat: undefined, lng: undefined, geo: undefined }); toast(`Looking up ${w.name} again…`) }}>Re-locate</button>}
               <button className="btn" onClick={() => patch(w.id, { active: !w.active })}>{w.active ? 'Hide' : 'Show'}</button>

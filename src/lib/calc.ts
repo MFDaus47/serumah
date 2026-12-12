@@ -105,6 +105,15 @@ export function monthsBetween(start: string, end: string) {
 export const pool = (tenants: Tenant[], s: Settings) => tenants.filter((t) => s.pool.includes(t.status))
 export const headcount = (tenants: Tenant[], s: Settings) => Math.max(1, s.headcount ?? pool(tenants, s).length)
 
+/** Workplaces worth measuring to: shown, and not left with only housemates who are out of the group. One nobody is assigned to yet stays, since it may be a place being considered. */
+export function liveWorkplaces<W extends { id: string; active: boolean }>(workplaces: W[], tenants: Tenant[], s: Settings): W[] {
+  return workplaces.filter((w) => {
+    if (!w.active) return false
+    const here = tenants.filter((t) => t.workplaceId === w.id)
+    return !here.length || here.some((t) => s.pool.includes(t.status))
+  })
+}
+
 export interface Cost {
   rent: number; utilities: number; internet: number; household: number; perTenant: number
   remaining: number; months: number; total: number; moveIn: number; moveInPerTenant: number; count: number
