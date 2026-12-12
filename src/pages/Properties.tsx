@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useApp, uid } from '../store'
-import { PROP_STATUSES, type Property, type Furnishing, type PropStatus } from '../types'
+import { PROP_STATUSES, type Commutes, type Property, type Furnishing, type PropStatus, type Workplace } from '../types'
 import { Badge, Check, confetti, CoordPaste, Count, Empty, Field, Menu, Modal, Num, Title, useBusy } from '../ui'
-import { costOf, headcount, metres, nearestStations, rm0, safeUrl } from '../lib/calc'
+import { ckey, costOf, driveTone, headcount, liveWorkplaces, metres, nearestStations, rm0, safeUrl } from '../lib/calc'
+import { getRush, range, typicalMin, useRush } from '../lib/rush'
 import { planAreas, type Plan } from '../lib/areas'
 import { TRACK, compareSet, comparePicks, stage } from '../lib/progress'
 import { around, useSnapshot } from '../lib/neighbourhood'
@@ -32,26 +33,50 @@ const STAGE: Record<PropStatus, string> = { Considering: 'Considering', Contacte
 /** Colour for a door-to-door trip: green = easy, amber = fine, red = long. */
 const tripTone = (m: number) => (m <= 30 ? '#22a06b' : m <= 50 ? '#e5a10f' : '#e5484d')
 
-/** One small bar per workplace: the train door to door from this listing, as Best areas estimates it. */
-function Trips({ p, plan }: { p: Property; plan: Plan }) {
-  if (!plan.used.length) return null
+type Way = 'car' | 'train'
+interface Leg { w: Workplace; min?: number; text?: string }
+/** Minutes from a listing to each workplace: by car (the Map's drive time, typical rush hour when known) or by train (the Best areas
+ *  estimate, door to door). null = no train trip reaches every workplace from here. A car time not looked up yet has no minutes. */
+function legsOf(p: Property, way: Way, wps: Workplace[], plan: Plan, commutes: Commutes): Leg[] | null {
+  if (way === 'train') { const s = plan.at(p.lat!, p.lng!); return s && s.reach.map((r) => ({ w: r.w, min: r.min, text: `${Math.round(r.min)} min` })) }
+  return wps.map((w) => {
+    const k = ckey(p.id, w.id, 'driving'), d = commutes[k], rush = getRush(k, d?.sig)
+    return { w, min: d && typicalMin(d, rush), text: d && `${rush ? range(rush.free, rush.toWork) : Math.round(d.minutes)} min` }
+  })
+}
+/** Car or train: the commute the cards and Compare show. */
+const WayToggle = ({ way, setWay }: { way: Way; setWay: (w: Way) => void }) => (
+  <div className="hscroll items-center" role="group" aria-label="Commute by"><span className="text-sm text-ink/55">Commute by</span>
+    {(['car', 'train'] as const).map((w) => <button key={w} className="chip" aria-pressed={way === w} onClick={() => setWay(w)}>{w === 'car' ? 'Car' : 'Train'}</button>)}</div>
+)
+
+/** One small bar per workplace for the chosen way of getting there. */
+function Trips({ p, way, wps, plan }: { p: Property; way: Way; wps: Workplace[]; plan: Plan }) {
+  const { st } = useApp()
+  useRush() // redraw when a rush-hour drive time arrives
+  if (!(way === 'car' ? wps.length : plan.used.length)) return null
   if (p.lat == null || p.lng == null) return <p className="text-xs text-ink/50">Add its location to see commute times.</p>
-  const s = plan.at(p.lat, p.lng)
-  if (!s) return <p className="text-xs text-ink/50">No train trip reaches every workplace from here. The Map shows drive times.</p>
+  const legs = legsOf(p, way, wps, plan, st.commutes)
+  if (!legs) return <p className="text-xs text-ink/50">No train trip reaches every workplace from here. Try Car.</p>
   return (
-    <ul className="space-y-1" aria-label="Train, door to door (estimate)">
-      {s.reach.map((r) => <li key={r.w.id} className="trip"><span className="truncate"><span className="dot mr-1.5" style={{ background: r.w.color }} />{r.w.name}</span>
-        <span className="bar"><i style={{ width: `${Math.min(100, (r.min / 60) * 100)}%`, background: tripTone(r.min) }} /></span><b>{Math.round(r.min)} min</b></li>)}
-    </ul>)
+    <div>
+      <div className="mb-1 text-[11px] text-ink/50">{way === 'car' ? 'By car, as on the Map (typical rush hour when known).' : 'By train, door to door. An estimate.'}</div>
+      <ul className="space-y-1" aria-label={way === 'car' ? 'Drive time to each workplace' : 'Train time to each workplace, door to door'}>
+        {legs.map((l) => <li key={l.w.id} className="trip"><span className="truncate"><span className="dot mr-1.5" style={{ background: l.w.color }} />{l.w.name}</span>
+          <span className="bar">{l.min != null && <i style={{ width: `${Math.min(100, (l.min / 60) * 100)}%`, background: way === 'car' ? driveTone(l.min) : tripTone(l.min) }} />}</span>
+          <b>{l.text ?? '…'}</b></li>)}
+      </ul>
+    </div>)
 }
 
 /** Two to four places side by side. The best value in each row is marked. */
-function Compare({ ids, setIds, plan, n, onClose }: { ids: string[]; setIds: (x: string[]) => void; plan: Plan; n: number; onClose: () => void }) {
+function Compare({ ids, setIds, way, setWay, wps, plan, n, onClose }: { ids: string[]; setIds: (x: string[]) => void; way: Way; setWay: (w: Way) => void; wps: Workplace[]; plan: Plan; n: number; onClose: () => void }) {
   const { st } = useApp(), snap = useSnapshot()
+  useRush() // redraw when a rush-hour drive time arrives
   const open = st.properties.filter((p) => p.status !== 'Rejected')
   const cols = ids.flatMap((id) => st.properties.filter((p) => p.id === id)).map((p) => {
-    const here = p.lat != null && p.lng != null, s = here ? plan.at(p.lat!, p.lng!) : null
-    return { p, c: costOf(p, st.settings, n), s, food: here && snap ? around(snap, p.lat!, p.lng!).food.count : undefined, stn: nearestStations(p, st.stations, 1)[0] }
+    const here = p.lat != null && p.lng != null, legs = here ? legsOf(p, way, wps, plan, st.commutes) : null
+    return { p, c: costOf(p, st.settings, n), legs, food: here && snap ? around(snap, p.lat!, p.lng!).food.count : undefined, stn: nearestStations(p, st.stations, 1)[0] }
   })
   type Col = (typeof cols)[0]
   type Row = [string, (c: Col) => number | undefined, (v: number, c: Col) => string, 'low' | 'high' | '']
@@ -60,8 +85,8 @@ function Compare({ ids, setIds, plan, n, onClose }: { ids: string[]; setIds: (x:
     ['Left from the allowance', (c) => c.c.remaining, (v) => rm0(v), 'high'],
     ['Move-in, each', (c) => c.c.moveInPerTenant, (v) => rm0(v), 'low'],
     ['Whole stay, each', (c) => c.c.total, (v) => rm0(v), 'low'],
-    ...plan.used.map((w) => [`Train to ${w.name}`, (c: Col) => c.s?.reach.find((r) => r.w.id === w.id)?.min, (v: number) => `${Math.round(v)} min`, 'low'] as Row),
-    ['Longest trip', (c) => c.s?.longest, (v) => `${Math.round(v)} min`, 'low'],
+    ...(way === 'car' ? wps : plan.used).map((w) => [`${way === 'car' ? 'Drive' : 'Train'} to ${w.name}`, (c: Col) => c.legs?.find((l) => l.w.id === w.id)?.min, (v: number) => `${Math.round(v)} min`, 'low'] as Row),
+    ['Longest trip', (c) => (c.legs?.length && c.legs.every((l) => l.min != null) ? Math.max(...c.legs.map((l) => l.min!)) : undefined), (v) => `${Math.round(v)} min`, 'low'],
     ['Nearest station', (c) => c.stn?.d, (v, c) => `${c.stn!.s.name}, ${metres(v)}`, 'low'],
     ['Food and cafes within 500 m', (c) => c.food, (v) => String(v), 'high'],
     ['Bedrooms', (c) => (c.p.arrangement === 'room' ? undefined : c.p.bedrooms), (v) => String(v), ''],
@@ -71,6 +96,7 @@ function Compare({ ids, setIds, plan, n, onClose }: { ids: string[]; setIds: (x:
   const same = (a: string[]) => a.length === ids.length && a.every((x) => ids.includes(x))
   return (
     <Modal title="Compare places" onClose={onClose}>
+      <div className="mb-2"><WayToggle way={way} setWay={setWay} /></div>
       <div className="hscroll mb-2" role="group" aria-label="Quick picks">{quick.map(({ k, ids: q }) => <button key={k} className="chip" aria-pressed={q.length > 0 && same(q)} disabled={!q.length} onClick={() => setIds(q)}>{k === 'starred' ? '★ Starred' : k === 'shortlisted' ? 'Shortlisted' : 'All'} ({q.length})</button>)}</div>
       <div className="hscroll mb-3" role="group" aria-label="Places to compare">{open.map((p) => <button key={p.id} className="chip" aria-pressed={ids.includes(p.id)} onClick={() => pick(p.id)}>{p.favourite && '★ '}{p.name}</button>)}</div>
       {cols.length < 2 ? <Empty icon="⚖️">Pick at least two places above.</Empty> : (
@@ -85,7 +111,7 @@ function Compare({ ids, setIds, plan, n, onClose }: { ids: string[]; setIds: (x:
             })}</tbody>
           </table>
         </div>)}
-      <p className="mt-3 text-xs text-ink/50">Train times are door to door from the published timetable, with walks and rides estimated from straight lines. Station distances are straight lines too. Food counts places mapped in OpenStreetMap. The best value in each row is highlighted.</p>
+      <p className="mt-3 text-xs text-ink/50">{way === 'car' ? 'Drive times are the Map’s: empty road, or typical rush hour when known.' : 'Train times are door to door from the published timetable, with walks and rides estimated from straight lines.'} Station distances are straight lines. Food counts places mapped in OpenStreetMap. The best value in each row is highlighted.</p>
     </Modal>)
 }
 const Section = ({ children }: { children: string }) => <h3 className="sm:col-span-3 mt-2 border-b border-black/5 pb-1 text-xs font-semibold uppercase tracking-wide text-ink/45">{children}</h3>
@@ -114,6 +140,9 @@ export default function Properties() {
   const remove = (p: Property) => { set((s) => ({ properties: s.properties.filter((x) => x.id !== p.id) })); toast(`Deleted ${p.name}`, { undo: true }) }
   const list = st.properties.filter((p) => (!stat || p.status === stat || (stat === '★' && p.favourite)) && (p.name + p.area + p.address).toLowerCase().includes(q.toLowerCase()))
   const [cmp, setCmp] = useState<string[] | null>(null)
+  const [way, setWayRaw] = useState<Way>(() => (localStorage.getItem('serumah-way') === 'train' ? 'train' : 'car')) // car by default: it matches the Map
+  const setWay = (w: Way) => { setWayRaw(w); localStorage.setItem('serumah-way', w) }
+  const wps = liveWorkplaces(st.workplaces, st.tenants, st.settings).filter((w) => w.lat != null)
   // the Best areas scoring without its map grid: train door to door from each listing to every workplace
   const plan = useMemo(() => planAreas(st, undefined, false), [st.stations, st.workplaces, st.tenants, st.settings]) // eslint-disable-line react-hooks/exhaustive-deps
   const demoCount = st.properties.filter((p) => p.demo).length
@@ -139,6 +168,7 @@ export default function Properties() {
         <input className="inp min-w-0 flex-1 sm:max-w-xs" type="search" enterKeyHint="search" aria-label="Search listings" placeholder="Search by name or area" value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="hscroll" role="group" aria-label="Show">{[['', 'All'], ['★', 'Starred'], ...[...TRACK, 'Rejected' as const].map((s) => [s, STAGE[s]])].map(([v, l]) => <button key={v} className="chip" aria-pressed={stat === v} onClick={() => setStat(v)}>{l}</button>)}</div>
       </div>
+      <div className="mb-3"><WayToggle way={way} setWay={setWay} /></div>
       {!list.length && <Empty icon="🔑">{st.properties.length ? 'Nothing matches. Try another search or show All.' : 'No listings yet. Add one by hand, or paste a PropertyGuru link to fill in what the listing shares.'}</Empty>}
       <div className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
         {list.map((p, i) => {
@@ -155,7 +185,7 @@ export default function Properties() {
                 <button className={`star ${p.favourite ? 'on' : ''}`} aria-label={p.favourite ? `Remove star from ${p.name}` : `Star ${p.name}`} aria-pressed={p.favourite} onClick={() => upd(p.id, { favourite: !p.favourite })}>{p.favourite ? '★' : '☆'}</button>
               </div>
               <div className="flex items-baseline gap-2"><span className="stat-sm"><Count value={c.perTenant} format={rm0} /></span><span className="text-sm text-ink/55">each a month{p.arrangement === 'room' ? ' (own room)' : `, ${rm0(c.household)} in total`}</span></div>
-              <Trips p={p} plan={plan} />
+              <Trips p={p} way={way} wps={wps} plan={plan} />
               {rej ? <div className="flex items-center gap-2 text-sm text-ink/60">Rejected<button className="btn btn-quiet" onClick={() => upd(p.id, stage(p.contacted ? (p.viewed ? 'Viewed' : 'Contacted') : 'Considering'))}>Bring back</button></div>
                 : <div className="track" role="radiogroup" aria-label={`How far ${p.name} has got`}>
                   {TRACK.map((s, k) => <button key={s} role="radio" aria-checked={s === p.status} data-done={k <= step || undefined} onClick={(e) => { upd(p.id, stage(s)); if (s === 'Selected') { const r = e.currentTarget.getBoundingClientRect(); confetti(r.left + r.width / 2, r.top) } }}>{STAGE[s]}</button>)}
@@ -173,7 +203,7 @@ export default function Properties() {
             </article>)
         })}
       </div>
-      {cmp && <Compare ids={cmp} setIds={setCmp} plan={plan} n={n} onClose={() => setCmp(null)} />}
+      {cmp && <Compare ids={cmp} setIds={setCmp} way={way} setWay={setWay} wps={wps} plan={plan} n={n} onClose={() => setCmp(null)} />}
       {edit && (
         <Modal sticky title={edit.demo ? 'Sample property' : st.properties.some((x) => x.id === edit.id) ? 'Edit property' : 'Add property'} onClose={() => setEdit(null)}
           footer={<><button className="btn" onClick={() => setEdit(null)}>Cancel</button><button className="btn btn-primary" onClick={save}>Save</button></>}>
