@@ -5,6 +5,7 @@ import { Badge, Check, confetti, CoordPaste, Count, Empty, Field, Modal, Num, Ta
 import { costOf, headcount, metres, nearestStations, rm0, safeUrl } from '../lib/calc'
 import { geocode, reverseArea } from '../lib/geo'
 import { LinkPrefill } from '../LinkPrefill'
+import { api, shareUrl } from '../lib/api'
 
 const blank = (): Property => ({
   id: uid(), name: '', address: '', area: '', url: '', platform: '', rent: 0, type: 'Condominium', arrangement: 'whole', bedrooms: 3, bathrooms: 2,
@@ -27,7 +28,12 @@ const hue = (s: string) => [...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 
 const Section = ({ children }: { children: string }) => <h3 className="sm:col-span-3 mt-2 border-b border-black/5 pb-1 text-xs font-semibold uppercase tracking-wide text-ink/45">{children}</h3>
 
 export default function Properties() {
-  const { st, set, toast } = useApp()
+  const { st, set, toast, sync } = useApp()
+  const [shared, setShared] = useState<Record<string, string>>({}) // listing id -> share token
+  useEffect(() => { if (sync !== 'local') api.shares().then(setShared).catch(() => {}) }, [sync === 'local']) // eslint-disable-line react-hooks/exhaustive-deps
+  const copy = (t: string, what: string) => navigator.clipboard.writeText(shareUrl(t)).then(() => toast(what), () => window.prompt('Copy this link', shareUrl(t)))
+  const share = (p: Property) => api.share(p.id).then((t) => { setShared((s) => ({ ...s, [p.id]: t })); return copy(t, 'Link copied. Anyone who has it can see this listing’s details, but not your notes or housemates.') }).catch((e) => toast(e.message, { tone: 'warn' }))
+  const unshare = (p: Property) => api.unshare(p.id).then(() => { setShared((s) => { const { [p.id]: _, ...rest } = s; return rest }); toast('Stopped sharing. The old link no longer works.') }).catch((e) => toast(e.message, { tone: 'warn' }))
   const [edit, setEdit] = useState<Property | null>(null)
   const [q, setQ] = useState(''); const [stat, setStat] = useState('')
   const { busy, err, run } = useBusy(); const [msg, setMsg] = useState(''); const [photoBusy, setPhotoBusy] = useState(false)
@@ -89,6 +95,7 @@ export default function Properties() {
                 <div className="flex flex-wrap gap-2 pt-2">
                   <button className="btn" onClick={() => { setEdit(p); setMsg('') }}>Edit</button>
                   {link ? <a className="btn" href={link} target="_blank" rel="noreferrer">Open listing ↗</a> : <span className="self-center text-xs text-amber-700">no listing link</span>}
+                  {sync !== 'local' && (shared[p.id] ? <><button className="btn" onClick={() => copy(shared[p.id], 'Link copied.')}>Copy share link</button><button className="btn" onClick={() => unshare(p)}>Stop sharing</button></> : <button className="btn" onClick={() => share(p)}>Share</button>)}
                   <button className="btn btn-danger ml-auto" onClick={() => remove(p)}>Delete</button>
                 </div>
               </div>
