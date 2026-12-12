@@ -20,7 +20,7 @@ import { around, CATS, useSnapshot } from '../lib/neighbourhood'
 import { downloadReport } from '../lib/report'
 import { getRush, range, typicalMin, useRush } from '../lib/rush'
 import { FilterChips } from '../map/FilterChips'
-import { WhereToLook } from '../map/WhereToLook'
+import { BestCard, BestKey } from '../map/BestAreas'
 import { NEAR_M, planAreas, type Spot } from '../lib/areas'
 import { heatUrl } from '../map/heat'
 import type { AppState, Property, Station, Workplace } from '../types'
@@ -31,6 +31,7 @@ const cached = (k: string, make: () => L.DivIcon) => { let i = icons.get(k); if 
 const propIcon = () => cached('p', () => L.divIcon({ className: 'lpin-wrap', iconSize: PIN_BOX.size, iconAnchor: PIN_BOX.anchor, tooltipAnchor: PIN_BOX.tooltip, html: listingPinHtml() }))
 // Cluster icons depend on the count, so they are made per cluster (cheap: a few per zoom level).
 const clusterIcon = (c: { getChildCount(): number }) => L.divIcon({ className: 'lpin-cluster-wrap', iconSize: [48, 48], html: listingClusterHtml(c.getChildCount()) })
+const bestIcon = (n: number) => cached('best' + n, () => L.divIcon({ className: '', iconSize: [28, 28], iconAnchor: [14, 14], html: `<div class="best-pin">${n}</div>` }))
 const workIcon = (c: string) => cached('w' + c, () => L.divIcon({ className: '', iconSize: [26, 26], iconAnchor: [13, 13], html: `<div class="pin pin-w" style="background:${c}"></div>` }))
 const stationIcon = (s: Station) => {
   const ks = s.kinds?.length ? s.kinds : [s.kind]
@@ -113,10 +114,10 @@ export default function MapPage() {
   const layout = useLayout()
   const phone = layout === 'phone', desk = layout === 'desktop'
   const [sel, setSelRaw] = useState('')
-  const [whereOpen, setWhereOpen] = useState(false) // "Where to look"
-  const [ride, setRide] = useState(true) // may the last mile to a station be a Grab or a lift?
-  const [spot, setSpot] = useState<Spot | null>(null) // the place picked there
-  const setSel = (id: string) => { setSelRaw(id); if (id) setSpot(null) } // one thing in focus at a time
+  const [best, setBestRaw] = useState(false) // the "Best areas" layer
+  const [tap, setTap] = useState<{ lat: number; lng: number; spot: Spot | null; rank?: number } | null>(null) // the spot looked at on it
+  const setBest = (b: boolean) => { setBestRaw(b); if (!b) setTap(null) }
+  const setSel = (id: string) => { setSelRaw(id); if (id) setTap(null) } // one thing in focus at a time
   const [hot, setHot] = useState('')
   const [pick, setPick] = useState('')
   const [allStations, setAll] = useState(false)
@@ -165,12 +166,15 @@ export default function MapPage() {
   const strip = groups.flatMap(([, rs]) => rs).filter((r) => r.here)
 
   const cur = info.find((r) => r.p.id === sel)
-  // worked out only while the panel is open: about a tenth of a second, but no reason to do it every time the map is shown
-  const plan = useMemo(() => whereOpen ? planAreas({ stations: st.stations, workplaces: st.workplaces, tenants: st.tenants, settings: st.settings }, { ride }) : null, [whereOpen, ride, st.stations, st.workplaces, st.tenants, st.settings])
+  // worked out only while the layer is on: about a tenth of a second, but no reason to do it every time the map is shown
+  const plan = useMemo(() => best ? planAreas({ stations: st.stations, workplaces: st.workplaces, tenants: st.tenants, settings: st.settings }) : null, [best, st.stations, st.workplaces, st.tenants, st.settings])
   const heat = useMemo(() => (plan ? heatUrl(plan) : null), [plan])
+  const spot = tap?.spot ?? null
   const spotStations = useMemo(() => [...new Map((spot?.reach ?? []).flatMap((r) => [r.via.station, r.via.exit]).filter((x): x is Station => !!x).map((x) => [x.id, x])).values()], [spot])
-  const pickSpot = (x: Spot | null) => { setSpot(x); if (x) { setSelRaw(''); if (phone) setSnap('peek') } } // on a phone, get the sheet out of the way so the place can be seen
-  const changeRide = (b: boolean) => { setRide(b); setSpot(null) }
+  const tapPos = useMemo(() => tap && ([tap.lat, tap.lng] as [number, number]), [tap]) // a new array each render would reopen the popup
+  const popRef = useRef<L.Popup>(null)
+  useEffect(() => { const t = setTimeout(() => popRef.current?.update(), 0); return () => clearTimeout(t) }, [tap]) // the card renders after the popup opens, so pan again to fit it
+  const look = (lat: number, lng: number, rank?: number, s?: Spot) => { if (!plan) return; setTap({ lat, lng, spot: s ?? plan.at(lat, lng), rank }); setSelRaw(''); if (phone) setSnap('peek') } // on a phone, get the sheet out of the way
   // set on the element directly: React owns this div's className, and the one-off 'intro' class is removed by hand (see above)
   useEffect(() => { introEl.current?.classList.toggle('has-sel', !!cur?.here) }, [cur?.here])
   const points: [number, number][] = [...info.filter((r) => r.here).map((r) => [r.p.lat!, r.p.lng!] as [number, number]), ...wps.map((w) => [w.lat!, w.lng!] as [number, number])]
@@ -300,6 +304,7 @@ export default function MapPage() {
       <span className="ml-auto">Stations: Wikidata snapshot, may miss new stations.</span>
     </div>)
   const stationSwitch = <Switch label="Show every station" checked={allStations} onChange={setAll} />
+  const bestSwitch = <Switch label="Best areas" checked={best} onChange={setBest} />
 
   const list = <>
     {phone && details}
@@ -317,7 +322,6 @@ export default function MapPage() {
         <span className="ml-auto text-xs text-ink/45">{shown.length} of {info.length}</span>
       </div>
     </div>
-    <WhereToLook plan={plan} open={whereOpen} onOpen={setWhereOpen} ride={ride} onRide={changeRide} spot={spot} onSpot={pickSpot} stations={st.stations} properties={st.properties} settings={st.settings} />
     {!!missingW.length && (
       <div className="rise space-y-2 rounded-2xl bg-amber-50 p-3 text-sm text-amber-900">
         <b>{missingW.map((w) => w.name).join(', ')}</b> {missingW.length > 1 ? "don't" : "doesn't"} have a location yet.
@@ -327,11 +331,11 @@ export default function MapPage() {
     {!info.length && <div className="rounded-2xl border border-dashed p-6 text-center text-sm text-ink/60">No listings yet. Add one under Listings.</div>}
     {!!info.length && !shown.length && <div className="rounded-2xl border border-dashed p-6 text-center text-sm text-ink/60">Nothing matches these filters.</div>}
     {groups.map(([area, rs]) => (<section key={area}>{area && <h3 className="mb-2 px-1 text-sm font-semibold text-ink/50">{area} <span className="font-normal text-ink/35">{rs.length}</span></h3>}<div className="space-y-2.5">{rs.map((x, i) => card(x, i))}</div></section>))}
-    {!desk && <div className="space-y-2 pt-2">{stationSwitch}{legend}</div>}
+    {!desk && <div className="space-y-2 pt-2">{bestSwitch}{stationSwitch}{legend}</div>}
   </>
 
   const pickNote = pick && <div className="pick-note fade"><b>Tap the map where it is.</b><button className="btn py-0.5" onClick={() => setPick('')}>Cancel</button></div>
-  const areaBtn = moved && !pick && <button type="button" className="area-btn fade" onClick={searchArea}>Search this area</button>
+  const areaBtn = moved && !pick && !tap && <button type="button" className="area-btn fade" onClick={searchArea}>Search this area</button>
 
   return (
     <div className="mx grid gap-4 lg:grid-cols-[410px_1fr]" data-layout={layout} data-snap={phone ? snap : undefined}
@@ -339,21 +343,25 @@ export default function MapPage() {
       {!phone && <div className="mx-list order-2 min-w-0 space-y-3 lg:order-1 lg:h-[calc(100dvh-6.5rem)] lg:overflow-y-auto lg:pr-1">{list}</div>}
       <div className="mx-mapcol order-1 min-w-0 lg:sticky lg:top-[4.5rem] lg:order-2 lg:self-start">
         {desk && <div className="mb-2 flex flex-wrap items-center gap-3 text-sm">
-          {pick ? <b className="fade text-indigo-700">Tap or click the map where it is.</b> : <span className="text-ink/55">Drag any pin to correct its location.</span>}
+          {pick ? <b className="fade text-indigo-700">Tap or click the map where it is.</b> : plan ? <BestKey plan={plan} /> : <span className="text-ink/55">Drag any pin to correct its location.</span>}
           {pick && <button className="btn py-0.5" onClick={() => setPick('')}>Cancel</button>}
-          <span className="ml-auto">{stationSwitch}</span>
+          <span className="ml-auto flex items-center gap-4">{bestSwitch}{stationSwitch}</span>
         </div>}
         <div className="mx-stage relative">
           <div ref={introEl} className="intro mx-mapbox h-[58dvh] min-h-[300px] overflow-hidden rounded-3xl shadow-lg ring-1 ring-black/5 lg:h-[calc(100dvh-9.5rem)]" style={{ cursor: pick ? 'crosshair' : undefined }}>
             <MapContainer ref={map} center={[3.12, 101.66]} zoom={12} minZoom={10} maxZoom={17} maxBounds={KLANG_VALLEY} maxBoundsViscosity={0.9} className="h-full w-full">
               <TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> contributors' keepBuffer={4} maxZoom={17} url={sync === 'local' ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' : '/tiles/{z}/{x}/{y}.png'} />
-              <View points={points} focus={cur?.here ? [cur.p.lat!, cur.p.lng!] : spot ? [spot.lat, spot.lng] : undefined} coverRef={coverRef} autoRef={autoRef} onUserMove={() => !desk && setMoved(true)} />
-              {pick && <Picker on={place} />}
+              <View points={points} focus={cur?.here ? [cur.p.lat!, cur.p.lng!] : undefined} coverRef={coverRef} autoRef={autoRef} onUserMove={() => !desk && setMoved(true)} />
+              {pick ? <Picker on={place} /> : plan && <Picker on={look} />}
               {cur?.here && cur.near.map(({ s }) => { const l = line('s' + s.id); return l ? <Drawn key={sig + 's' + s.id} positions={l} color={KINDS[s.kind]} weight={4} opacity={0.85} /> : <Polyline key={'f' + s.id} positions={[[cur.p.lat!, cur.p.lng!], [s.lat, s.lng]]} pathOptions={{ color: KINDS[s.kind], weight: 2, opacity: 0.4, dashArray: '3 6' }} /> })}
               {cur?.here && wps.map((w) => { const l = line('w' + w.id); return l ? <Drawn key={sig + 'w' + w.id} positions={l} color={w.color} weight={5} opacity={0.85} /> : <Polyline key={'f' + w.id} positions={[[cur.p.lat!, cur.p.lng!], [w.lat!, w.lng!]]} pathOptions={{ color: w.color, weight: 3, opacity: 0.4, dashArray: '6 8' }} /> })}
               {cur?.here && wps.map((w) => { const l = line('b' + w.id); return l ? <Drawn key={sig + 'b' + w.id} positions={l} color={w.color} weight={3} opacity={0.6} /> : null })}
               {(allStations ? [] : uniq).map((s) => <Marker key={s.id + (spotStations.includes(s) ? '*' : '')} position={[s.lat, s.lng]} icon={stationIcon(s)} zIndexOffset={500}><Tooltip permanent={!!cur || spotStations.some((x) => x.id === s.id)} direction="right" offset={[s.kinds && s.kinds.length > 1 ? 40 : 22, 0]}>{s.name}</Tooltip><Popup><b>{s.name}</b><br />{(s.kinds ?? [s.kind]).join(' + ')}{s.lines?.length ? ' · ' + s.lines.join(', ') : ''}</Popup></Marker>)}
               {plan && heat && <ImageOverlay url={heat} bounds={[[plan.grid.south, plan.grid.west], [plan.grid.north, plan.grid.east]]} opacity={0.7} interactive={false} />}
+              {plan?.spots.slice(0, 5).map((s, i) => <Marker key={'best' + i} position={[s.lat, s.lng]} icon={bestIcon(i + 1)} title={`Best spot ${i + 1}`} zIndexOffset={900} eventHandlers={{ click: () => look(s.lat, s.lng, i + 1, s) }} />)}
+              {tap && tapPos && <Popup ref={popRef} position={tapPos} minWidth={240} maxWidth={300} autoPanPaddingTopLeft={phone ? [12, 120] : undefined} autoPanPaddingBottomRight={phone ? [12, cover.bottom + 12] : undefined}
+                eventHandlers={{ remove: (e) => { const ll = (e.target as L.Popup).getLatLng(); setTap((t) => (t && ll && t.lat === ll.lat && t.lng === ll.lng ? null : t)) } }}>
+                <BestCard spot={tap.spot} rank={tap.rank} properties={st.properties} stations={st.stations} changeMin={st.settings.changeMin} /></Popup>}
               {spot && <><Circle center={[spot.lat, spot.lng]} radius={NEAR_M} interactive={false} pathOptions={{ color: '#4148bc', weight: 2, dashArray: '6 6', fillOpacity: 0.05 }} /><CircleMarker center={[spot.lat, spot.lng]} radius={5} interactive={false} pathOptions={{ color: '#fff', weight: 2, fillColor: '#4148bc', fillOpacity: 1 }} /></>}
               {allStations && spotStations.map((x) => <Marker key={'sp' + x.id} position={[x.lat, x.lng]} icon={stationIcon(x)} zIndexOffset={500}><Tooltip permanent direction="right" offset={[x.kinds && x.kinds.length > 1 ? 40 : 22, 0]}>{x.name}</Tooltip></Marker>)}
               {allStations && <MarkerClusterGroup chunkedLoading disableClusteringAtZoom={15}>{st.stations.map((s) => <Marker key={s.id} position={[s.lat, s.lng]} icon={stationIcon(s)}><Popup><b>{s.name}</b><br />{(s.kinds ?? [s.kind]).join(' + ')}</Popup></Marker>)}</MarkerClusterGroup>}
@@ -377,7 +385,9 @@ export default function MapPage() {
           </div>
           {desk && details}
           {!desk && <div ref={topEl} className="mx-top">
-            {phone && <FilterChips f={f} set={filter} rents={info.map((r) => r.p.rent)} shown={shown.length} total={info.length} />}
+            {phone && <FilterChips f={f} set={filter} rents={info.map((r) => r.p.rent)} shown={shown.length} total={info.length}
+              extra={<button type="button" className="chip" aria-pressed={best} onClick={() => setBest(!best)}>Best areas</button>} />}
+            {plan && !tap && <BestKey plan={plan} />}
             {pickNote}
             {areaBtn}
           </div>}

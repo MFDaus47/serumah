@@ -9,7 +9,7 @@ import { rm0 } from '../lib/calc'
  * picker (big rows, thumb friendly, already accessible) instead of a hand-made popover we would have to make
  * accessible ourselves. The chip's visible text is aria-hidden because the select already announces its value.
  */
-export function FilterChips({ f, set, rents, shown, total }: { f: Filters; set: (p: Partial<Filters>) => void; rents: number[]; shown: number; total: number }) {
+export function FilterChips({ f, set, rents, shown, total, extra }: { f: Filters; set: (p: Partial<Filters>) => void; rents: number[]; shown: number; total: number; extra?: React.ReactNode }) {
   return (
     <div className="fchips" role="toolbar" aria-label={`Filters. ${shown} of ${total} listings shown`}>
       <label className="chip chip-sel" data-on={+f.maxRent > 0 || undefined}>
@@ -28,6 +28,7 @@ export function FilterChips({ f, set, rents, shown, total }: { f: Filters; set: 
       <button type="button" className="chip" aria-pressed={f.starred} onClick={() => set({ starred: !f.starred })}>★ Starred</button>
       {f.area && <button type="button" className="chip" aria-pressed="true" onClick={() => set({ area: null })} aria-label="In this map area only. Press to show all areas">This area ✕</button>}
       {activeCount(f) > 1 && <button type="button" className="chip" onClick={() => set(NO_FILTERS)}>Clear all</button>}
+      {extra}
     </div>
   )
 }

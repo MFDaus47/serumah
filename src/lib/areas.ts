@@ -3,9 +3,9 @@ import { TT, hasTimes, timedTrip, type Timetable } from './timetable'
 import type { Property, Settings, Station, Tenant, Workplace } from '../types'
 
 /**
- * "Where to look": a map of how quickly each spot in the Klang Valley reaches everyone's workplaces.
+ * "Best areas": a map of how quickly each spot in the Klang Valley reaches everyone's workplaces.
  *
- * A spot reaches a workplace by: the last mile to a station (on foot, or a Grab / a lift when that is allowed), the timetable
+ * A spot reaches a workplace by: the last mile to a station (on foot when it is close, otherwise a Grab or a lift), the timetable
  * train journey, and the last mile from the exit station to the workplace. It can also be on foot all the way when the
  * workplace is close. The score is the average per person and the longest trip counted equally; a workplace with more counted
  * housemates weighs more, and a workplace nobody counted is going to is left out (see liveWorkplaces).
@@ -36,6 +36,7 @@ export interface Plan {
   grid: { south: number; west: number; north: number; east: number; cols: number; rows: number; cells: (number | undefined)[] } // score per cell, row 0 = south
   used: Workplace[]; left: Workplace[] // workplaces measured / too far from everything to measure
   weights: Map<string, number>
+  at: (lat: number, lng: number) => Spot | null // any point scored the same way; null when some workplace cannot be reached
 }
 
 /** Time for the last mile over d straight-line metres: walk if short enough, else a ride when allowed, else not possible. */
@@ -53,15 +54,14 @@ const near = (aLat: number, aLng: number, bLat: number, bLng: number) => Math.hy
 
 interface In { stations: Station[]; workplaces: Workplace[]; tenants: Tenant[]; settings: Settings }
 
-export function planAreas({ stations, workplaces, tenants, settings }: In, o: { ride: boolean }, tt: Timetable = TT): Plan {
-  const { ride } = o
+export function planAreas({ stations, workplaces, tenants, settings }: In, tt: Timetable = TT): Plan {
   const located = liveWorkplaces(workplaces, tenants, settings).filter((w) => w.lat != null && w.lng != null)
   const timed = stations.filter((s) => hasTimes(s.id, tt))
   const counted = pool(tenants, settings)
   const weights = new Map(located.map((w) => [w.id, Math.max(1, counted.filter((t) => t.workplaceId === w.id).length)]))
 
   // station -> workplace: the train, then the last mile from whichever of the workplace's nearest stations is best.
-  // The choice "walk or ride" is about getting to a station from home; the workplace is not yours to move, so a ride is always allowed at that end.
+  // Walk when the station is close, otherwise a Grab or a lift, at both ends.
   const exits = new Map(located.map((w) => [w.id, timed
     .map((s) => ({ s, leg: lastMile(haversine([s.lat, s.lng], [w.lat!, w.lng!]), true) })).filter((x) => x.leg)
     .sort((a, b) => a.leg!.min - b.leg!.min).slice(0, 3) as { s: Station; leg: Leg }[]]))
@@ -85,7 +85,7 @@ export function planAreas({ stations, workplaces, tenants, settings }: In, o: { 
     for (const s of timed) {
       const d = near(lat, lng, s.lat, s.lng)
       if (d > 3600) continue // beyond the longest ride that counts
-      const first = lastMile(d, ride)
+      const first = lastMile(d, true)
       if (first) cand.push({ s, first })
     }
     const out: Reach[] = []
@@ -103,8 +103,15 @@ export function planAreas({ stations, workplaces, tenants, settings }: In, o: { 
     }
     return out
   }
+  const wsum = used.reduce((a, w) => a + weights.get(w.id)!, 0)
+  const at = (lat: number, lng: number): Spot | null => {
+    const rc = used.length ? reach(lat, lng) : null
+    if (!rc) return null
+    const mean = rc.reduce((a, x) => a + x.min * weights.get(x.w.id)!, 0) / wsum, longest = Math.max(...rc.map((x) => x.min))
+    return { lat, lng, reach: rc, mean, longest, score: (mean + longest) / 2 }
+  }
   const grid = { south: 0, west: 0, north: 0, east: 0, cols: 0, rows: 0, cells: [] as (number | undefined)[] }
-  if (!used.length || !timed.length) return { spots: [], best: 0, grid, used, left, weights }
+  if (!used.length || !timed.length) return { spots: [], best: 0, grid, used, left, weights, at }
 
   const pad = 0.03
   const south = Math.min(...timed.map((s) => s.lat)) - pad, north = Math.max(...timed.map((s) => s.lat)) + pad
@@ -113,20 +120,17 @@ export function planAreas({ stations, workplaces, tenants, settings }: In, o: { 
   const rows = Math.ceil((north - south) / dLat), cols = Math.ceil((east - west) / dLng)
   const spots: Spot[] = []
   const cells: (number | undefined)[] = new Array(rows * cols)
-  const wsum = used.reduce((a, w) => a + weights.get(w.id)!, 0)
   for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-    const lat = south + (r + 0.5) * dLat, lng = west + (c + 0.5) * dLng, rc = reach(lat, lng)
-    if (!rc) continue
-    const mean = rc.reduce((a, x) => a + x.min * weights.get(x.w.id)!, 0) / wsum, longest = Math.max(...rc.map((x) => x.min))
-    const score = (mean + longest) / 2
-    cells[r * cols + c] = score
-    spots.push({ lat, lng, reach: rc, mean, longest, score })
+    const sp = at(south + (r + 0.5) * dLat, west + (c + 0.5) * dLng)
+    if (!sp) continue
+    cells[r * cols + c] = sp.score
+    spots.push(sp)
   }
   spots.sort((a, b) => a.score - b.score)
   const best = spots[0]?.score ?? 0
   const picked: Spot[] = []
   for (const s of spots) { if (picked.every((p) => near(p.lat, p.lng, s.lat, s.lng) >= SPOT_GAP)) picked.push(s); if (picked.length >= 12) break }
-  return { spots: picked, best, grid: { south, west, north, east, cols, rows, cells }, used, left, weights }
+  return { spots: picked, best, grid: { south, west, north, east, cols, rows, cells }, used, left, weights, at }
 }
 
 /** Saved listings (not rejected) within NEAR_M of a point. */
