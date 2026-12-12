@@ -91,6 +91,25 @@ export function Modal({ title, onClose, children, footer, sticky }: { title: str
   )
 }
 
+/** A ⋯ button with a drop-down of actions. A click on any item, outside, or Esc closes it. */
+export function Menu({ label, children, className = '' }: { label: string; children: ReactNode; className?: string }) {
+  const [open, setOpen] = useState(false), box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    // pointerdown covers mouse, touch and pen in one listener
+    const h = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false) }
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    window.addEventListener('pointerdown', h); window.addEventListener('keydown', k)
+    return () => { window.removeEventListener('pointerdown', h); window.removeEventListener('keydown', k) }
+  }, [open])
+  return (
+    <div className={`relative ${className}`} ref={box}>
+      <button className="btn !px-3" onClick={() => setOpen(!open)} aria-label={label} aria-expanded={open}>⋯</button>
+      {open && <div className="menu" onClick={(e) => (e.target as HTMLElement).closest('button') && setOpen(false)}>{children}</div>}
+    </div>
+  )
+}
+
 export function useBusy() {
   const [busy, setBusy] = useState(false); const [err, setErr] = useState('')
   const run = async (f: () => Promise<void>) => { setBusy(true); setErr(''); try { await f() } catch (e) { setErr(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) } }

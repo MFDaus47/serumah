@@ -3,7 +3,8 @@
 
 @theme {
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  /* headings and big numbers: the rounded system face where the device has one (Apple), so nothing is downloaded */
+  --font-display: ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
   --color-indigo-50: #eef1ff; --color-indigo-100: #dfe5ff; --color-indigo-600: #3c5ac8; --color-indigo-700: #3347ac; --color-indigo-800: #2a3a8c; --color-indigo-900: #1f2c6b;
   --color-signal: #3c5ac8;
   --color-ink: #14204a;
@@ -14,8 +15,8 @@ html { scroll-behavior: smooth; -webkit-tap-highlight-color: transparent; -webki
 button, a, label, select, summary, [role="button"] { touch-action: manipulation; }
 body { @apply font-sans text-ink antialiased; background: linear-gradient(180deg, #eef1ff 0%, #f5f7ff 45%, #f1f8ff 100%) fixed; }
 h1, h2 { font-family: var(--font-display); letter-spacing: -0.02em; }
-h1 { @apply text-3xl font-bold; }
-h2 { @apply text-lg font-semibold; }
+h1 { @apply text-[2rem] leading-tight font-extrabold; }
+h2 { @apply text-lg font-bold; }
 ::selection { background: #3c5ac833; }
 
 /* ---------- controls ---------- */
@@ -27,7 +28,50 @@ h2 { @apply text-lg font-semibold; }
 .inp { @apply w-full rounded-xl border border-black/10 bg-white px-3 py-2 text-sm transition duration-150; }
 .inp:hover { border-color: #14204a40; }
 .inp:focus { @apply border-signal; box-shadow: 0 0 0 4px #3c5ac826; outline: none; }
-.card { @apply rounded-[22px] bg-white/80 p-4 backdrop-blur-md; box-shadow: 0 1px 2px #1a24590d, 0 10px 30px -14px #3c4bb44d; }
+/* Flat surfaces: a hairline and a faint shadow, so hierarchy comes from type and spacing rather than glow */
+.card { @apply rounded-[20px] bg-white p-4; box-shadow: 0 0 0 1px #14204a0f, 0 1px 3px #14204a0d; }
+.btn-quiet { background: transparent; color: #14204acc; }
+.btn-quiet:hover { background: #14204a0d; }
+.stat { font-family: var(--font-display); font-size: 3rem; line-height: 1; font-weight: 800; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.stat-sm { font-family: var(--font-display); font-size: 1.6rem; line-height: 1; font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.is-out { opacity: .6; }
+.note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem .75rem; border-radius: 16px; background: #eef1ff; padding: .35rem .5rem .35rem 1rem; font-size: .875rem; color: #1f2c6b; }
+/* a row of chips that scrolls sideways on a phone and wraps on wider screens */
+.hscroll { display: flex; min-width: 0; gap: 6px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+.hscroll::-webkit-scrollbar { display: none; }
+.hscroll > * { flex: none; }
+@media (min-width: 40rem) { .hscroll { flex-wrap: wrap; overflow: visible; } }
+
+/* Listing cards (src/pages/Properties.tsx): the status track and one bar per workplace's commute */
+.track { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.track button { display: flex; min-width: 0; flex-direction: column; gap: 5px; padding: 4px 0 2px; cursor: pointer; text-align: left; font-size: 11px; font-weight: 500; color: #14204a85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-radius: 6px; }
+.track button::before { content: ""; height: 5px; border-radius: 9999px; background: #14204a14; transition: background .2s; }
+.track button:hover::before { background: #3c5ac866; }
+.track button[data-done]::before { background: var(--color-signal); }
+.track button[aria-checked="true"] { color: var(--color-ink); font-weight: 700; }
+.trip { display: grid; grid-template-columns: minmax(0, 8.5rem) minmax(0, 1fr) 3.5rem; align-items: center; gap: 8px; font-size: 12px; color: #14204ab3; }
+.trip b { text-align: right; font-weight: 600; color: var(--color-ink); font-variant-numeric: tabular-nums; }
+.cmp th, .cmp td { padding: .55rem .75rem; text-align: left; font-size: .875rem; vertical-align: top; border-top: 1px solid #14204a0d; }
+.cmp thead th { border-top: 0; font-weight: 700; min-width: 9rem; }
+.cmp tbody th { position: sticky; left: 0; z-index: 1; background: #fff; font-weight: 500; color: #14204a99; min-width: 9rem; }
+.cmp td { font-variant-numeric: tabular-nums; }
+.cmp td[data-best] { background: #e7f7ee; color: #0f6b43; font-weight: 700; }
+
+/* Costs: the folded assumptions */
+details.card > summary { display: flex; flex-direction: column; gap: 2px; cursor: pointer; list-style: none; font-size: .875rem; padding-right: 1.5rem; position: relative; }
+details.card > summary::-webkit-details-marker { display: none; }
+details.card > summary::after { content: ""; position: absolute; right: 4px; top: 6px; width: 8px; height: 8px; border: solid #14204a80; border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .2s; }
+details.card[open] > summary::after { transform: rotate(-135deg); top: 10px; }
+
+/* Map: getting started (src/map/StartList.tsx) */
+.start { border-radius: 20px; background: linear-gradient(135deg, #eef1ff, #e8f6ff); padding: 12px 14px; box-shadow: 0 0 0 1px #3c5ac81f; }
+.start ol { margin-top: 6px; display: grid; gap: 2px; }
+.start li { display: flex; align-items: center; gap: 10px; font-size: .875rem; min-height: 32px; }
+.start li a { font-weight: 600; color: var(--color-signal); }
+.start li a:hover { text-decoration: underline; }
+.start li[data-done] { color: #14204a73; }
+.start-n { display: grid; width: 22px; height: 22px; flex: none; place-items: center; border-radius: 9999px; background: #fff; font-size: 12px; font-weight: 800; color: var(--color-signal); box-shadow: 0 0 0 1.5px #3c5ac84d; }
+.start li[data-done] .start-n { background: #22a06b; color: #fff; box-shadow: none; }
 .lift { transition: transform .25s cubic-bezier(.2, .8, .2, 1), box-shadow .25s; }
 @media (hover: hover) { .lift:hover { transform: translateY(-3px); box-shadow: 0 2px 4px #1a24590d, 0 18px 40px -14px #3c4bb480; } }
 .lbl { @apply mb-1 block text-xs font-medium text-ink/55; }
@@ -293,3 +337,11 @@ body:has(.mx[data-layout="phone"]) .toasts { top: calc(var(--hdr) + 64px); botto
 .fade { animation: fade .25s ease backwards; }
 .slide { animation: slide .35s cubic-bezier(.2, .8, .2, 1) backwards; }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; } }
+@media (pointer: coarse) {
+  .track button { min-height: 40px; justify-content: flex-start; }
+}
+/* narrow cards: the track keeps every step as a tap target, but names only the current one (the others stay readable to screen readers) */
+@media (max-width: 30rem) {
+  .track button:not([aria-checked="true"]) { color: transparent; }
+  .track button[aria-checked="true"] { overflow: visible; }
+}

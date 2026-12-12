@@ -1,8 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useApp, uid } from '../store'
-import { PROP_STATUSES, type Property, type Furnishing } from '../types'
-import { Badge, Check, confetti, CoordPaste, Count, Empty, Field, Modal, Num, Tags, Title, useBusy } from '../ui'
+import { PROP_STATUSES, type Property, type Furnishing, type PropStatus } from '../types'
+import { Badge, Check, confetti, CoordPaste, Count, Empty, Field, Menu, Modal, Num, Title, useBusy } from '../ui'
 import { costOf, headcount, metres, nearestStations, rm0, safeUrl } from '../lib/calc'
+import { planAreas, type Plan } from '../lib/areas'
+import { TRACK, compareSet, comparePicks, stage } from '../lib/progress'
+import { around, useSnapshot } from '../lib/neighbourhood'
 import { geocode, reverseArea } from '../lib/geo'
 import { LinkPrefill } from '../LinkPrefill'
 import { api, shareUrl } from '../lib/api'
@@ -25,7 +28,66 @@ function shrink(file: File): Promise<string> {
     img.onerror = () => rej(new Error('Not an image')); img.src = url
   })
 }
-const hue = (s: string) => [...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 360, 11)
+const STAGE: Record<PropStatus, string> = { Considering: 'Considering', Contacted: 'Contacted', Viewed: 'Viewed', Shortlisted: 'Shortlisted', Selected: 'Chosen', Rejected: 'Rejected' }
+/** Colour for a door-to-door trip: green = easy, amber = fine, red = long. */
+const tripTone = (m: number) => (m <= 30 ? '#22a06b' : m <= 50 ? '#e5a10f' : '#e5484d')
+
+/** One small bar per workplace: the train door to door from this listing, as Best areas estimates it. */
+function Trips({ p, plan }: { p: Property; plan: Plan }) {
+  if (!plan.used.length) return null
+  if (p.lat == null || p.lng == null) return <p className="text-xs text-ink/50">Add its location to see commute times.</p>
+  const s = plan.at(p.lat, p.lng)
+  if (!s) return <p className="text-xs text-ink/50">No train trip reaches every workplace from here. The Map shows drive times.</p>
+  return (
+    <ul className="space-y-1" aria-label="Train, door to door (estimate)">
+      {s.reach.map((r) => <li key={r.w.id} className="trip"><span className="truncate"><span className="dot mr-1.5" style={{ background: r.w.color }} />{r.w.name}</span>
+        <span className="bar"><i style={{ width: `${Math.min(100, (r.min / 60) * 100)}%`, background: tripTone(r.min) }} /></span><b>{Math.round(r.min)} min</b></li>)}
+    </ul>)
+}
+
+/** Two to four places side by side. The best value in each row is marked. */
+function Compare({ ids, setIds, plan, n, onClose }: { ids: string[]; setIds: (x: string[]) => void; plan: Plan; n: number; onClose: () => void }) {
+  const { st } = useApp(), snap = useSnapshot()
+  const open = st.properties.filter((p) => p.status !== 'Rejected')
+  const cols = ids.flatMap((id) => st.properties.filter((p) => p.id === id)).map((p) => {
+    const here = p.lat != null && p.lng != null, s = here ? plan.at(p.lat!, p.lng!) : null
+    return { p, c: costOf(p, st.settings, n), s, food: here && snap ? around(snap, p.lat!, p.lng!).food.count : undefined, stn: nearestStations(p, st.stations, 1)[0] }
+  })
+  type Col = (typeof cols)[0]
+  type Row = [string, (c: Col) => number | undefined, (v: number, c: Col) => string, 'low' | 'high' | '']
+  const rows: Row[] = [
+    ['Each a month', (c) => c.c.perTenant, (v) => rm0(v), 'low'],
+    ['Left from the allowance', (c) => c.c.remaining, (v) => rm0(v), 'high'],
+    ['Move-in, each', (c) => c.c.moveInPerTenant, (v) => rm0(v), 'low'],
+    ['Whole stay, each', (c) => c.c.total, (v) => rm0(v), 'low'],
+    ...plan.used.map((w) => [`Train to ${w.name}`, (c: Col) => c.s?.reach.find((r) => r.w.id === w.id)?.min, (v: number) => `${Math.round(v)} min`, 'low'] as Row),
+    ['Longest trip', (c) => c.s?.longest, (v) => `${Math.round(v)} min`, 'low'],
+    ['Nearest station', (c) => c.stn?.d, (v, c) => `${c.stn!.s.name}, ${metres(v)}`, 'low'],
+    ['Food and cafes within 500 m', (c) => c.food, (v) => String(v), 'high'],
+    ['Bedrooms', (c) => (c.p.arrangement === 'room' ? undefined : c.p.bedrooms), (v) => String(v), ''],
+  ]
+  const pick = (id: string) => setIds(ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id])
+  const quick = (['starred', 'shortlisted', 'all'] as const).map((k) => ({ k, ids: compareSet(st.properties, k) }))
+  const same = (a: string[]) => a.length === ids.length && a.every((x) => ids.includes(x))
+  return (
+    <Modal title="Compare places" onClose={onClose}>
+      <div className="hscroll mb-2" role="group" aria-label="Quick picks">{quick.map(({ k, ids: q }) => <button key={k} className="chip" aria-pressed={q.length > 0 && same(q)} disabled={!q.length} onClick={() => setIds(q)}>{k === 'starred' ? '★ Starred' : k === 'shortlisted' ? 'Shortlisted' : 'All'} ({q.length})</button>)}</div>
+      <div className="hscroll mb-3" role="group" aria-label="Places to compare">{open.map((p) => <button key={p.id} className="chip" aria-pressed={ids.includes(p.id)} onClick={() => pick(p.id)}>{p.favourite && '★ '}{p.name}</button>)}</div>
+      {cols.length < 2 ? <Empty icon="⚖️">Pick at least two places above.</Empty> : (
+        <div className="overflow-x-auto rounded-2xl ring-1 ring-black/5">
+          <table className="cmp w-full">
+            <thead><tr><th /><>{cols.map((c) => <th key={c.p.id} scope="col">{c.p.name}<div className="font-normal text-ink/50">{STAGE[c.p.status]}</div></th>)}</></tr></thead>
+            <tbody>{rows.map(([label, get, show, better]) => {
+              // compared as shown, so two places that both read "23 min" are both marked
+              const vs = cols.map(get), txt = cols.map((c, i) => (vs[i] == null ? '' : show(vs[i]!, c))), ok = vs.filter((v): v is number => v != null)
+              const b = better && new Set(txt.filter(Boolean)).size > 1 ? vs.indexOf(better === 'low' ? Math.min(...ok) : Math.max(...ok)) : -1
+              return <tr key={label}><th scope="row">{label}</th>{cols.map((c, i) => <td key={c.p.id} data-best={(b >= 0 && txt[i] !== '' && txt[i] === txt[b]) || undefined}>{txt[i] || '—'}</td>)}</tr>
+            })}</tbody>
+          </table>
+        </div>)}
+      <p className="mt-3 text-xs text-ink/50">Train times are door to door from the published timetable, with walks and rides estimated from straight lines. Station distances are straight lines too. Food counts places mapped in OpenStreetMap. The best value in each row is highlighted.</p>
+    </Modal>)
+}
 const Section = ({ children }: { children: string }) => <h3 className="sm:col-span-3 mt-2 border-b border-black/5 pb-1 text-xs font-semibold uppercase tracking-wide text-ink/45">{children}</h3>
 
 export default function Properties() {
@@ -50,7 +112,10 @@ export default function Properties() {
     toast(isNew ? 'Listing added' : 'Saved')
   }
   const remove = (p: Property) => { set((s) => ({ properties: s.properties.filter((x) => x.id !== p.id) })); toast(`Deleted ${p.name}`, { undo: true }) }
-  const list = st.properties.filter((p) => (!stat || p.status === stat) && (p.name + p.area + p.address).toLowerCase().includes(q.toLowerCase()))
+  const list = st.properties.filter((p) => (!stat || p.status === stat || (stat === '★' && p.favourite)) && (p.name + p.area + p.address).toLowerCase().includes(q.toLowerCase()))
+  const [cmp, setCmp] = useState<string[] | null>(null)
+  // the Best areas scoring without its map grid: train door to door from each listing to every workplace
+  const plan = useMemo(() => planAreas(st, undefined, false), [st.stations, st.workplaces, st.tenants, st.settings]) // eslint-disable-line react-hooks/exhaustive-deps
   const demoCount = st.properties.filter((p) => p.demo).length
   const near = edit ? nearestStations(edit, st.stations) : []
 
@@ -66,45 +131,49 @@ export default function Properties() {
 
   return (
     <div>
-      <Title sub={`${st.properties.length} saved · splitting by ${n}`} right={<>
-        {demoCount > 0 && <button className="btn btn-danger" onClick={() => { set((s) => ({ properties: s.properties.filter((p) => !p.demo) })); toast(`Removed ${demoCount} sample listings`, { undo: true }) }}>Delete {demoCount} sample</button>}
-        <button className="btn btn-primary" onClick={() => { setEdit(blank()); setMsg('') }}>+ Add property</button></>}>Listings</Title>
-      <div className="mb-4 flex flex-wrap gap-2"><input className="inp min-w-0 flex-1 sm:max-w-xs" type="search" enterKeyHint="search" aria-label="Search listings" placeholder="Search…" value={q} onChange={(e) => setQ(e.target.value)} />
-        <select className="inp !w-auto max-w-[11rem]" aria-label="Status" value={stat} onChange={(e) => setStat(e.target.value)}><option value="">All statuses</option>{PROP_STATUSES.map((s) => <option key={s}>{s}</option>)}</select></div>
-      {!list.length && <Empty icon="🔑">{st.properties.length ? 'Nothing matches that search.' : 'No properties yet. Add one by hand, or paste a PropertyGuru link to fill in what the listing shares.'}</Empty>}
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <Title sub={`${st.properties.length} saved. Prices per person are split ${n} ways.`} right={<>
+        {st.properties.filter((p) => p.status !== 'Rejected').length > 1 && <button className="btn" onClick={() => setCmp(comparePicks(st.properties))}>Compare</button>}
+        <button className="btn btn-primary" onClick={() => { setEdit(blank()); setMsg('') }}>+ Add listing</button></>}>Listings</Title>
+      {demoCount > 0 && <div className="note mb-4">{demoCount} sample listings show how things work.<button className="btn btn-quiet" onClick={() => { set((s) => ({ properties: s.properties.filter((p) => !p.demo) })); toast(`Removed ${demoCount} sample listings`, { undo: true }) }}>Remove samples</button></div>}
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <input className="inp min-w-0 flex-1 sm:max-w-xs" type="search" enterKeyHint="search" aria-label="Search listings" placeholder="Search by name or area" value={q} onChange={(e) => setQ(e.target.value)} />
+        <div className="hscroll" role="group" aria-label="Show">{[['', 'All'], ['★', 'Starred'], ...[...TRACK, 'Rejected' as const].map((s) => [s, STAGE[s]])].map(([v, l]) => <button key={v} className="chip" aria-pressed={stat === v} onClick={() => setStat(v)}>{l}</button>)}</div>
+      </div>
+      {!list.length && <Empty icon="🔑">{st.properties.length ? 'Nothing matches. Try another search or show All.' : 'No listings yet. Add one by hand, or paste a PropertyGuru link to fill in what the listing shares.'}</Empty>}
+      <div className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
         {list.map((p, i) => {
-          const c = costOf(p, st.settings, n), ns = nearestStations(p, st.stations, 1)[0], link = safeUrl(p.url)
+          const c = costOf(p, st.settings, n), link = safeUrl(p.url), rej = p.status === 'Rejected', step = TRACK.indexOf(p.status)
           return (
-            <div key={p.id} className={`card lift rise overflow-hidden !p-0 ${p.status === 'Rejected' ? 'opacity-60' : ''}`} style={{ animationDelay: `${Math.min(i, 9) * 50}ms` }}>
-              <div className="relative h-28" style={p.photos[0] ? undefined : { background: `linear-gradient(135deg, hsl(${195 + (hue(p.area || p.name) % 50)} 85% 62%), hsl(${230 + (hue(p.area || p.name) % 50)} 65% 50%))` }}>
-                {/* a real <img> (not a CSS background) so the browser can skip off-screen photos until you scroll to them */}
-                {p.photos[0] ? <img src={p.photos[0]} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover" /> : <div className="absolute inset-0 grid place-items-center text-4xl opacity-30">🏢</div>}
-                <button className={`star absolute right-2 top-2 grid h-10 w-10 place-items-center rounded-full bg-white/90 shadow ${p.favourite ? 'on' : ''}`} aria-label={p.favourite ? 'Remove star' : 'Star this listing'} onClick={() => upd(p.id, { favourite: !p.favourite })}>{p.favourite ? '★' : '☆'}</button>
-                {p.demo && <span className="absolute left-3 top-3"><Badge tone="amber">Sample</Badge></span>}
-              </div>
-              <div className="space-y-1 p-4">
-                <div className="flex items-baseline justify-between gap-2"><b className="leading-tight">{p.name}</b><span className="shrink-0 text-sm text-ink/60">{rm0(p.rent)}/mo</span></div>
-                <div className="text-sm text-ink/50">{p.area || p.address || 'No area yet'} · {p.type} · {p.arrangement === 'room' ? 'private room' : `${p.bedrooms}BR/${p.bathrooms}BA`}</div>
-                <div className="flex items-end justify-between pt-1"><div><div className="text-2xl font-semibold tabular-nums tracking-tight"><Count value={c.perTenant} format={rm0} /></div><div className="text-[11px] text-ink/45">per person · {p.arrangement === 'room' ? 'own room' : `${n} people`}</div></div>
-                  {ns && <div className="flex items-center gap-1.5 text-xs text-ink/55"><Tags s={ns.s} />{metres(ns.d)}</div>}</div>
-                {p.geo === 'auto' && <div className="text-xs text-amber-700">Location auto-found. Check it on the map.</div>}
-                <div className="flex flex-wrap items-center gap-3 pt-2 text-xs">
-                  <select className="inp !w-auto !rounded-full !py-1" value={p.status} onChange={(e) => { upd(p.id, { status: e.target.value as Property['status'] }); if (e.target.value === 'Selected') { const r = e.target.getBoundingClientRect(); confetti(r.left + r.width / 2, r.top) } }}>{PROP_STATUSES.map((s) => <option key={s}>{s}</option>)}</select>
-                  <Check label="Contacted" checked={p.contacted} onChange={(b) => upd(p.id, { contacted: b })} />
-                  <Check label="Viewed" checked={p.viewed} onChange={(b) => upd(p.id, { viewed: b })} />
+            <article key={p.id} className={`card rise space-y-3 ${rej ? 'is-out' : ''}`} style={{ animationDelay: `${Math.min(i, 9) * 40}ms` }}>
+              <div className="flex items-start gap-3">
+                {/* a real <img> so the browser can skip off-screen photos until you scroll to them */}
+                {p.photos[0] && <img src={p.photos[0]} alt="" loading="lazy" decoding="async" className="h-14 w-14 shrink-0 rounded-xl object-cover" />}
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-[15px] font-semibold leading-snug">{p.name}{p.demo && <span className="ml-2 align-middle"><Badge tone="amber">Sample</Badge></span>}</h3>
+                  <div className="text-sm text-ink/55">{[p.area || p.address || 'No area yet', p.arrangement === 'room' ? 'Private room' : `${p.bedrooms} bed`, p.furnishing.replace('Fully furnished', 'Furnished').replace('Partially', 'Partly')].join(', ')}</div>
                 </div>
-                <div className="flex flex-wrap gap-2 pt-2">
-                  <button className="btn" onClick={() => { setEdit(p); setMsg('') }}>Edit</button>
-                  <button className="btn" onClick={() => report(p)}>Report</button>
-                  {link ? <a className="btn" href={link} target="_blank" rel="noreferrer">Open listing ↗</a> : <span className="self-center text-xs text-amber-700">no listing link</span>}
-                  {sync !== 'local' && (shared[p.id] ? <><button className="btn" onClick={() => copy(shared[p.id], 'Link copied.')}>Copy share link</button><button className="btn" onClick={() => unshare(p)}>Stop sharing</button></> : <button className="btn" onClick={() => share(p)}>Share</button>)}
-                  <button className="btn btn-danger ml-auto" onClick={() => remove(p)}>Delete</button>
-                </div>
+                <button className={`star ${p.favourite ? 'on' : ''}`} aria-label={p.favourite ? `Remove star from ${p.name}` : `Star ${p.name}`} aria-pressed={p.favourite} onClick={() => upd(p.id, { favourite: !p.favourite })}>{p.favourite ? '★' : '☆'}</button>
               </div>
-            </div>)
+              <div className="flex items-baseline gap-2"><span className="stat-sm"><Count value={c.perTenant} format={rm0} /></span><span className="text-sm text-ink/55">each a month{p.arrangement === 'room' ? ' (own room)' : `, ${rm0(c.household)} in total`}</span></div>
+              <Trips p={p} plan={plan} />
+              {rej ? <div className="flex items-center gap-2 text-sm text-ink/60">Rejected<button className="btn btn-quiet" onClick={() => upd(p.id, stage(p.contacted ? (p.viewed ? 'Viewed' : 'Contacted') : 'Considering'))}>Bring back</button></div>
+                : <div className="track" role="radiogroup" aria-label={`How far ${p.name} has got`}>
+                  {TRACK.map((s, k) => <button key={s} role="radio" aria-checked={s === p.status} data-done={k <= step || undefined} onClick={(e) => { upd(p.id, stage(s)); if (s === 'Selected') { const r = e.currentTarget.getBoundingClientRect(); confetti(r.left + r.width / 2, r.top) } }}>{STAGE[s]}</button>)}
+                </div>}
+              <div className="flex items-center gap-2">
+                <button className="btn" onClick={() => { setEdit(p); setMsg('') }}>Edit</button>
+                {link && <a className="btn" href={link} target="_blank" rel="noreferrer">Open listing ↗</a>}
+                <Menu label={`More for ${p.name}`} className="ml-auto">
+                  <button onClick={() => report(p)}>Download a report</button>
+                  {sync !== 'local' && (shared[p.id] ? <><button onClick={() => copy(shared[p.id], 'Link copied.')}>Copy share link</button><button onClick={() => unshare(p)}>Stop sharing</button></> : <button onClick={() => share(p)}>Share a read-only link</button>)}
+                  {!rej && <button onClick={() => upd(p.id, stage('Rejected'))}>Reject</button>}
+                  <hr /><button className="text-red-600" onClick={() => remove(p)}>Delete</button>
+                </Menu>
+              </div>
+            </article>)
         })}
       </div>
+      {cmp && <Compare ids={cmp} setIds={setCmp} plan={plan} n={n} onClose={() => setCmp(null)} />}
       {edit && (
         <Modal sticky title={edit.demo ? 'Sample property' : st.properties.some((x) => x.id === edit.id) ? 'Edit property' : 'Add property'} onClose={() => setEdit(null)}
           footer={<><button className="btn" onClick={() => setEdit(null)}>Cancel</button><button className="btn btn-primary" onClick={save}>Save</button></>}>

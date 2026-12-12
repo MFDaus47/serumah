@@ -32,6 +32,12 @@ describe('planAreas', () => {
     expect(p.at(s.lat, s.lng)!.score).toBeCloseTo(s.score, 6)
     expect(p.at(s.lat, s.lng)!.reach.map((r) => r.w.id)).toEqual(s.reach.map((r) => r.w.id))
   })
+  it('can skip the map grid and still score a listing quickly', () => {
+    const t0 = performance.now(), p = planAreas(st(), undefined, false), ms = performance.now() - t0
+    expect(p.grid.cells).toHaveLength(0); expect(p.spots).toHaveLength(0)
+    expect(p.at(3.1285, 101.6865)!.reach).toHaveLength(p.used.length)
+    expect(ms).toBeLessThan(500) // runs on every Listings render
+  })
   it('gives no score where some workplace cannot be reached', () => {
     expect(planAreas(st()).at(2.95, 101.25)).toBeNull() // Klang coast, far from every timetable station
   })

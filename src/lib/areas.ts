@@ -54,7 +54,8 @@ const near = (aLat: number, aLng: number, bLat: number, bLng: number) => Math.hy
 
 interface In { stations: Station[]; workplaces: Workplace[]; tenants: Tenant[]; settings: Settings }
 
-export function planAreas({ stations, workplaces, tenants, settings }: In, tt: Timetable = TT): Plan {
+/** grid: false skips the whole-map grid and the suggested spots, for when only `at` is needed (listing cards, Compare). */
+export function planAreas({ stations, workplaces, tenants, settings }: In, tt: Timetable = TT, grid = true): Plan {
   const located = liveWorkplaces(workplaces, tenants, settings).filter((w) => w.lat != null && w.lng != null)
   const timed = stations.filter((s) => hasTimes(s.id, tt))
   const counted = pool(tenants, settings)
@@ -110,8 +111,8 @@ export function planAreas({ stations, workplaces, tenants, settings }: In, tt: T
     const mean = rc.reduce((a, x) => a + x.min * weights.get(x.w.id)!, 0) / wsum, longest = Math.max(...rc.map((x) => x.min))
     return { lat, lng, reach: rc, mean, longest, score: (mean + longest) / 2 }
   }
-  const grid = { south: 0, west: 0, north: 0, east: 0, cols: 0, rows: 0, cells: [] as (number | undefined)[] }
-  if (!used.length || !timed.length) return { spots: [], best: 0, grid, used, left, weights, at }
+  const none = { south: 0, west: 0, north: 0, east: 0, cols: 0, rows: 0, cells: [] as (number | undefined)[] }
+  if (!grid || !used.length || !timed.length) return { spots: [], best: 0, grid: none, used, left, weights, at }
 
   const pad = 0.03
   const south = Math.min(...timed.map((s) => s.lat)) - pad, north = Math.max(...timed.map((s) => s.lat)) + pad
