@@ -176,7 +176,7 @@ describe('rush-hour drive times (TomTom)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'rf-traffic-'))
     const mk = (extra) => { const a = createApp({ dataDir: dir, ...extra }); return new Promise((r) => a.listen(0, '127.0.0.1', () => r(a))) }
     const post = (a) => fetch(`http://127.0.0.1:${a.address().port}/api/traffic`, { method: 'POST', body: JSON.stringify({ from: { lat: 3.1, lng: 101.6 }, to: { lat: 3.2, lng: 101.7 } }) })
-    const off = await mk({}); const r0 = await post(off); expect(r0.status).toBe(503); expect((await r0.json()).code).toBe('off'); off.close()
+    const off = await mk({}); const r0 = await post(off); expect(r0.status).toBe(200); expect((await r0.json()).off).toBe(true); off.close()
     const on = await mk({ tomtomKey: 'SECRET-KEY', trafficFetch: async () => summary(30, 20) })
     const r1 = await post(on); expect(r1.status).toBe(200); expect((await r1.json()).toWork).toBe(30); on.close()
     expect(readdirSync(dir)).toEqual([]) // TomTom's terms forbid storing results
