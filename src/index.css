@@ -227,6 +227,9 @@ body:has(.mx[data-layout="phone"]) .toasts { top: calc(var(--hdr) + 64px); botto
 .lpin.is-sel .lpin-shape { fill: #ffcc00; stroke: var(--color-ink); stroke-width: 2; }
 .lpin.is-sel .lpin-house { fill: var(--color-ink); }
 .lpin.is-sel::after { animation: ground 1.6s ease-out infinite; }
+/* With a listing chosen, the others step back so the chosen one and its routes stand out. Hovering one brings it back. */
+.has-sel .lpin:not(.is-sel):not(.is-hot), .has-sel .lpin-cluster { opacity: .35; }
+.lpin-cluster { transition: opacity .2s; }
 /* Clusters of listings: same house + brand colour so they read as "listings here", with the count. */
 .lpin-cluster { display: flex; width: 48px; height: 48px; align-items: center; justify-content: center; gap: 2px; border-radius: 9999px;
   background: var(--color-signal); color: #fff; font-size: 15px; font-weight: 800; border: 3px solid #fff;

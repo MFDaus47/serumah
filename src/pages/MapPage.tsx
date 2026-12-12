@@ -158,6 +158,8 @@ export default function MapPage() {
   const strip = groups.flatMap(([, rs]) => rs).filter((r) => r.here)
 
   const cur = info.find((r) => r.p.id === sel)
+  // set on the element directly: React owns this div's className, and the one-off 'intro' class is removed by hand (see above)
+  useEffect(() => { introEl.current?.classList.toggle('has-sel', !!cur?.here) }, [cur?.here])
   const points: [number, number][] = [...info.filter((r) => r.here).map((r) => [r.p.lat!, r.p.lng!] as [number, number]), ...wps.map((w) => [w.lat!, w.lng!] as [number, number])]
   const shownStations = allStations ? st.stations
     : cur ? cur.near.map((x) => x.s).concat(st.stations.filter((s) => cur.here && haversine([cur.p.lat!, cur.p.lng!], [s.lat, s.lng]) < 1500))
@@ -442,7 +444,8 @@ function Details({ p, wps, st, leg, onClose, inline, onMove }: { p: Property; wp
     <section aria-label={`Details for ${p.name || 'this listing'}`} className={inline ? 'rise rounded-3xl bg-white p-4 shadow-sm ring-1 ring-black/5'
       : 'rise absolute bottom-3 left-3 z-[1000] max-h-[66%] w-[400px] overflow-y-auto overscroll-contain rounded-3xl bg-white/95 p-4 shadow-2xl backdrop-blur-xl'}>
       <div className="mb-3 flex items-start justify-between gap-2"><div className="min-w-0"><div className="font-semibold leading-tight">{p.name}</div><div className="text-xs text-ink/60">{p.area || p.address} · {rm0(p.rent)}/mo</div></div>
-        <div className="flex shrink-0 gap-1.5">{onMove && <button className="btn py-0.5" onClick={onMove}>Move pin</button>}<button className="btn py-0.5" onClick={() => downloadReport(p, st).then(() => toast('Report saved. Open it, or print it to PDF to send around.'), () => toast('Could not make the report.', { tone: 'warn' }))}>Report</button>{link && <a className="btn py-0.5" href={link} target="_blank" rel="noreferrer">Listing ↗</a>}<button className="btn py-0.5" onClick={onClose} aria-label="Close details">✕</button></div></div>
+        <button className="btn shrink-0 py-0.5" onClick={onClose} aria-label="Close details">✕</button></div>
+      <div className="mb-3 flex flex-wrap gap-2">{onMove && <button className="btn py-0.5" onClick={onMove}>Move pin</button>}<button className="btn py-0.5" onClick={() => downloadReport(p, st).then(() => toast('Report saved. Open it, or print it to PDF to send around.'), () => toast('Could not make the report.', { tone: 'warn' }))}>Report</button>{link && <a className="btn py-0.5" href={link} target="_blank" rel="noreferrer">Listing ↗</a>}</div>
       <div className="space-y-3">
         {wps.map((w, wi) => {
           const d = st.commutes[ckey(p.id, w.id, 'driving')], rush = getRush(ckey(p.id, w.id, 'driving'), d?.sig), wk = st.commutes[ckey(p.id, w.id, 'walking')], o = trainRoute(p, w, st.stations), tt = o ? timedTrip(o.a.id, o.b.id, { changeMin: st.settings.changeMin }) : null
