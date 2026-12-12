@@ -4,23 +4,31 @@
 import { useEffect, useState } from 'react'
 import { haversine } from './calc'
 
-export interface Snapshot { v: number; source: string; fetched: string; south: number; west: number; unit: number; cats: Record<string, number[]> }
+/** p: lat, lng, lat, lng… in whole units from the south-west corner; n: one name per place ('' when the map has none). */
+export interface Snapshot { v: number; source: string; fetched: string; south: number; west: number; unit: number; cats: Record<string, { p: number[]; n: string[] }> }
 export const CATS = [['food', 'Food and cafes'], ['grocery', 'Groceries'], ['gym', 'Gyms'], ['laundry', 'Laundromats'], ['mosque', 'Mosques and suraus']] as const
 export type Cat = (typeof CATS)[number][0]
-export interface Around { count: number; nearest: number | null } // nearest: metres to the closest place, null when none in the snapshot
+export interface Place { name: string; m: number }
+/** nearest: metres to the closest place (null when none); list: the closest few that have a name, nearest first. */
+export interface Around { count: number; nearest: number | null; list: Place[] }
+export const LIST_MAX = 6
 
 /** Places of each kind within `radius` metres of a point, plus the distance to the nearest one. */
 export function around(snap: Snapshot, lat: number, lng: number, radius = 500): Record<Cat, Around> {
   const out = {} as Record<Cat, Around>
   for (const [cat] of CATS) {
-    const a = snap.cats[cat] ?? []; let count = 0, nearest = Infinity
-    for (let i = 0; i < a.length; i += 2) {
-      const la = snap.south + a[i] * snap.unit, lo = snap.west + a[i + 1] * snap.unit
-      const m = haversine([lat, lng], [la, lo])
+    const { p, n } = snap.cats[cat] ?? { p: [], n: [] }; let count = 0, nearest = Infinity; const list: Place[] = []
+    for (let i = 0; i < p.length; i += 2) {
+      const m = haversine([lat, lng], [snap.south + p[i] * snap.unit, snap.west + p[i + 1] * snap.unit])
       if (m < nearest) nearest = m
       if (m <= radius) count++
+      const name = n[i / 2]
+      if (name && (list.length < LIST_MAX || m < list[list.length - 1].m)) { // keep only the closest few: insert in order, drop the farthest
+        let k = list.length; while (k > 0 && list[k - 1].m > m) k--
+        list.splice(k, 0, { name, m }); if (list.length > LIST_MAX) list.pop()
+      }
     }
-    out[cat] = { count, nearest: Number.isFinite(nearest) ? nearest : null }
+    out[cat] = { count, nearest: Number.isFinite(nearest) ? nearest : null, list: list.map((x) => ({ name: x.name, m: x.m })) }
   }
   return out
 }

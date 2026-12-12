@@ -6,6 +6,7 @@ import { costOf, headcount, metres, nearestStations, rm0, safeUrl } from '../lib
 import { geocode, reverseArea } from '../lib/geo'
 import { LinkPrefill } from '../LinkPrefill'
 import { api, shareUrl } from '../lib/api'
+import { downloadReport } from '../lib/report'
 
 const blank = (): Property => ({
   id: uid(), name: '', address: '', area: '', url: '', platform: '', rent: 0, type: 'Condominium', arrangement: 'whole', bedrooms: 3, bathrooms: 2,
@@ -29,6 +30,7 @@ const Section = ({ children }: { children: string }) => <h3 className="sm:col-sp
 
 export default function Properties() {
   const { st, set, toast, sync } = useApp()
+  const report = (p: Property) => downloadReport(p, st).then(() => toast('Report saved. Open it, or print it to PDF to send around.'), () => toast('Could not make the report.', { tone: 'warn' }))
   const [shared, setShared] = useState<Record<string, string>>({}) // listing id -> share token
   useEffect(() => { if (sync !== 'local') api.shares().then(setShared).catch(() => {}) }, [sync === 'local']) // eslint-disable-line react-hooks/exhaustive-deps
   const copy = (t: string, what: string) => navigator.clipboard.writeText(shareUrl(t)).then(() => toast(what), () => window.prompt('Copy this link', shareUrl(t)))
@@ -94,6 +96,7 @@ export default function Properties() {
                 </div>
                 <div className="flex flex-wrap gap-2 pt-2">
                   <button className="btn" onClick={() => { setEdit(p); setMsg('') }}>Edit</button>
+                  <button className="btn" onClick={() => report(p)}>Report</button>
                   {link ? <a className="btn" href={link} target="_blank" rel="noreferrer">Open listing ↗</a> : <span className="self-center text-xs text-amber-700">no listing link</span>}
                   {sync !== 'local' && (shared[p.id] ? <><button className="btn" onClick={() => copy(shared[p.id], 'Link copied.')}>Copy share link</button><button className="btn" onClick={() => unshare(p)}>Stop sharing</button></> : <button className="btn" onClick={() => share(p)}>Share</button>)}
                   <button className="btn btn-danger ml-auto" onClick={() => remove(p)}>Delete</button>

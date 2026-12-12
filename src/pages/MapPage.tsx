@@ -17,6 +17,7 @@ import { BottomSheet } from '../map/BottomSheet'
 import { CardStrip } from '../map/CardStrip'
 import { timedTrip, type TimedTrip } from '../lib/timetable'
 import { around, CATS, useSnapshot } from '../lib/neighbourhood'
+import { downloadReport } from '../lib/report'
 import { getRush, range, typicalMin, useRush } from '../lib/rush'
 import { FilterChips } from '../map/FilterChips'
 import type { AppState, Property, Station, Workplace } from '../types'
@@ -406,24 +407,32 @@ function useBottom<T extends HTMLElement>() {
   return [ref, h] as const
 }
 
-/** What is near the listing: how many places within 500 m and how far the nearest is, from an OpenStreetMap snapshot. */
+/** What is near the listing, from an OpenStreetMap snapshot. Closed by default: it is useful, but location and travel come first. */
 function Around({ p }: { p: Property }) {
   const snap = useSnapshot(), { lat, lng } = p
   const a = useMemo(() => (snap && lat != null && lng != null ? around(snap, lat, lng) : null), [snap, lat, lng]) // ~18,000 distances: only redo it when the pin moves
   if (!snap || !a) return null
   return (
-    <div className="mb-3 rounded-2xl bg-black/[.04] p-3 text-sm">
-      <div className="mb-1.5 font-medium">Around here</div>
-      <div className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1">
-        {CATS.map(([k, label]) => <Fragment key={k}><span className="text-ink/60">{label}</span><span className="text-right">{k === 'food' ? <><b>{a[k].count}</b> within 500 m</> : a[k].nearest == null ? '—' : <>nearest <b>{metres(a[k].nearest)}</b>{a[k].count > 1 ? <span className="text-xs text-ink/45"> · {a[k].count} within 500 m</span> : ''}</>}</span></Fragment>)}
+    <details className="group mt-3 rounded-2xl bg-black/[.04] p-3 text-sm">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-medium [&::-webkit-details-marker]:hidden">
+        <span>Around here <span className="font-normal text-ink/55">· {a.food.count} food places{a.grocery.nearest != null && <>, grocery {metres(a.grocery.nearest)}</>}</span></span>
+        <span className="text-ink/40 transition-transform group-open:rotate-180" aria-hidden>⌄</span>
+      </summary>
+      <div className="mt-2 space-y-3">
+        {CATS.map(([k, label]) => (
+          <div key={k}>
+            <div className="flex items-baseline justify-between"><b>{label}</b><span className="text-xs text-ink/55">{a[k].count} within 500 m</span></div>
+            {a[k].list.length ? <ul className="mt-0.5 space-y-0.5">{a[k].list.map((x, i) => <li key={i} className="flex justify-between gap-3"><span className="min-w-0 truncate">{x.name}</span><span className="shrink-0 text-ink/55">{metres(x.m)}</span></li>)}</ul> : <div className="text-xs text-ink/50">None mapped nearby</div>}
+          </div>))}
+        <p className="text-[11px] leading-snug text-ink/50">The nearest few of each kind, by straight-line distance, not walking. Only places mapped in OpenStreetMap appear, so a short list can mean unmapped, especially gyms. Snapshot from {snap.fetched}.</p>
       </div>
-      <p className="mt-1.5 text-[11px] leading-snug text-ink/50">Straight-line distances, not walking. Only places mapped in OpenStreetMap are counted, so a low number can mean unmapped, especially gyms. Snapshot from {snap.fetched}.</p>
-    </div>)
+    </details>)
 }
 
 /** The card over the map: drive, walk and train for each workplace. */
 function Details({ p, wps, st, leg, onClose, inline, onMove }: { p: Property; wps: Workplace[]; st: AppState; leg: (k: string) => Leg | undefined; onClose: () => void; inline?: boolean; onMove?: () => void }) {
   useRush() // redraw when a rush-hour time arrives
+  const { toast } = useApp()
   const walkTxt = (k: string, straight: number) => { const l = leg(k); return l ? `${metres(l.m)} walk` : `${metres(straight)} straight` }
   const link = safeUrl(p.url)
   return (
@@ -432,8 +441,7 @@ function Details({ p, wps, st, leg, onClose, inline, onMove }: { p: Property; wp
     <section aria-label={`Details for ${p.name || 'this listing'}`} className={inline ? 'rise rounded-3xl bg-white p-4 shadow-sm ring-1 ring-black/5'
       : 'rise absolute bottom-3 left-3 z-[1000] max-h-[66%] w-[400px] overflow-y-auto overscroll-contain rounded-3xl bg-white/95 p-4 shadow-2xl backdrop-blur-xl'}>
       <div className="mb-3 flex items-start justify-between gap-2"><div className="min-w-0"><div className="font-semibold leading-tight">{p.name}</div><div className="text-xs text-ink/60">{p.area || p.address} · {rm0(p.rent)}/mo</div></div>
-        <div className="flex shrink-0 gap-1.5">{onMove && <button className="btn py-0.5" onClick={onMove}>Move pin</button>}{link && <a className="btn py-0.5" href={link} target="_blank" rel="noreferrer">Listing ↗</a>}<button className="btn py-0.5" onClick={onClose} aria-label="Close details">✕</button></div></div>
-      <Around p={p} />
+        <div className="flex shrink-0 gap-1.5">{onMove && <button className="btn py-0.5" onClick={onMove}>Move pin</button>}<button className="btn py-0.5" onClick={() => downloadReport(p, st).then(() => toast('Report saved. Open it, or print it to PDF to send around.'), () => toast('Could not make the report.', { tone: 'warn' }))}>Report</button>{link && <a className="btn py-0.5" href={link} target="_blank" rel="noreferrer">Listing ↗</a>}<button className="btn py-0.5" onClick={onClose} aria-label="Close details">✕</button></div></div>
       <div className="space-y-3">
         {wps.map((w, wi) => {
           const d = st.commutes[ckey(p.id, w.id, 'driving')], rush = getRush(ckey(p.id, w.id, 'driving'), d?.sig), wk = st.commutes[ckey(p.id, w.id, 'walking')], o = trainRoute(p, w, st.stations), tt = o ? timedTrip(o.a.id, o.b.id, { changeMin: st.settings.changeMin }) : null
@@ -454,6 +462,7 @@ function Details({ p, wps, st, leg, onClose, inline, onMove }: { p: Property; wp
         })}
         {!wps.length && <div className="text-sm text-ink/60">Add workplace locations to see routes.</div>}
       </div>
+      <Around p={p} />
       <p className="mt-2 text-[11px] text-ink/50">Places nearby are from an OpenStreetMap snapshot (© OpenStreetMap contributors, ODbL). Train times come from the published weekday timetable at about 07:30 (Prasarana, via data.gov.my, CC BY 4.0). They are not live, so delays are not included, and only LRT, MRT and Monorail have them: KTM and ERL show the route only. A change allows the minutes set on the Costs page. Drive times assume empty roads unless shown as a range to typical rush-hour traffic (a TomTom estimate, not live traffic). “Straight” means the walking route hasn't loaded.</p>
     </section>)
 }

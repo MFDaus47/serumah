@@ -1,4 +1,4 @@
-"""Rebuild src/data/neighbourhood.json: where food, groceries, gyms, laundromats and mosques are in the Klang Valley.
+"""Rebuild src/data/neighbourhood.json: where (and what) food, groceries, gyms, laundromats and mosques are in the Klang Valley.
 Usage: python scripts/build-neighbourhood.py   (needs network; ~5 small queries to the public Overpass API)
 
 Data: OpenStreetMap contributors, ODbL (https://www.openstreetmap.org/copyright).
@@ -19,7 +19,7 @@ URL = 'https://overpass-api.de/api/interpreter'
 PAUSE = 15  # seconds between queries
 
 def fetch(sel):
-    q = f'[out:json][timeout:120];{sel}({SOUTH},{WEST},{NORTH},{EAST});out skel center qt;'  # skel: positions only, no tags
+    q = f'[out:json][timeout:120];{sel}({SOUTH},{WEST},{NORTH},{EAST});out center tags qt;'
     req = urllib.request.Request(URL, data=urllib.parse.urlencode({'data': q}).encode(), headers={'User-Agent': 'neighbourhood-snapshot/1.0'})
     for attempt in (1, 2):
         try:
@@ -34,14 +34,15 @@ def fetch(sel):
 out = {}
 for i, (cat, sel) in enumerate(CATS.items()):
     if i: time.sleep(PAUSE)
-    seen = set(); flat = []
+    best = {}  # position -> name; a place mapped twice (a node inside its own building outline) is one place, keeping the named copy
     for e in fetch(sel):
         lat, lng = (e['lat'], e['lon']) if e['type'] == 'node' else (e['center']['lat'], e['center']['lon']) if 'center' in e else (None, None)
         if lat is None: continue
+        t = e.get('tags', {})
+        name = (t.get('name:en') or t.get('name') or t.get('brand') or '').strip()[:60]
         p = (round((lat - SOUTH) / UNIT), round((lng - WEST) / UNIT))
-        if p in seen: continue  # one place mapped twice (a node inside its own building outline)
-        seen.add(p)
-    pts = sorted(seen)
-    out[cat] = [n for p in pts for n in p]  # flat: lat, lng, lat, lng, ...
-    print(f'{cat}: {len(pts)} places')
-json.dump({'v': 1, 'source': 'OpenStreetMap contributors (ODbL)', 'fetched': datetime.date.today().isoformat(), 'south': SOUTH, 'west': WEST, 'unit': UNIT, 'cats': out}, open('src/data/neighbourhood.json', 'w'), separators=(',', ':'))
+        if p not in best or (name and not best[p]): best[p] = name
+    pts = sorted(best)
+    out[cat] = {'p': [n for p in pts for n in p], 'n': [best[p] for p in pts]}  # p: lat, lng, lat, lng, ...; n: one name per place ('' when unnamed)
+    print(f'{cat}: {len(pts)} places, {sum(1 for p in pts if best[p])} named')
+json.dump({'v': 2, 'source': 'OpenStreetMap contributors (ODbL)', 'fetched': datetime.date.today().isoformat(), 'south': SOUTH, 'west': WEST, 'unit': UNIT, 'cats': out}, open('src/data/neighbourhood.json', 'w', encoding='utf8'), separators=(',', ':'), ensure_ascii=False)
