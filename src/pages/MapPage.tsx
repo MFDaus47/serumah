@@ -20,6 +20,8 @@ import { around, CATS, useSnapshot } from '../lib/neighbourhood'
 import { downloadReport } from '../lib/report'
 import { getRush, range, typicalMin, useRush } from '../lib/rush'
 import { FilterChips } from '../map/FilterChips'
+import { WhereToLook } from '../map/WhereToLook'
+import { NEAR_M } from '../lib/areas'
 import type { AppState, Property, Station, Workplace } from '../types'
 
 // Icons are created once and never swapped, so their drop-in animation plays only when a pin first appears.
@@ -109,7 +111,9 @@ export default function MapPage() {
   const { st, set, toast, sync } = useApp()
   const layout = useLayout()
   const phone = layout === 'phone', desk = layout === 'desktop'
-  const [sel, setSel] = useState('')
+  const [sel, setSelRaw] = useState('')
+  const [area, setArea] = useState('') // a station picked in "Where to look"
+  const setSel = (id: string) => { setSelRaw(id); if (id) setArea('') } // one thing in focus at a time
   const [hot, setHot] = useState('')
   const [pick, setPick] = useState('')
   const [allStations, setAll] = useState(false)
@@ -158,11 +162,15 @@ export default function MapPage() {
   const strip = groups.flatMap(([, rs]) => rs).filter((r) => r.here)
 
   const cur = info.find((r) => r.p.id === sel)
+  const areaStn = st.stations.find((x) => x.id === area)
+  const pickArea = (id: string) => { setArea(id); if (id) { setSel(''); if (phone) setSnap('peek') } } // on a phone, get the sheet out of the way so the station can be seen
+  // set on the element directly: React owns this div's className, and the one-off 'intro' class is removed by hand (see above)
+  useEffect(() => { introEl.current?.classList.toggle('has-sel', !!cur?.here) }, [cur?.here])
   const points: [number, number][] = [...info.filter((r) => r.here).map((r) => [r.p.lat!, r.p.lng!] as [number, number]), ...wps.map((w) => [w.lat!, w.lng!] as [number, number])]
   const shownStations = allStations ? st.stations
     : cur ? cur.near.map((x) => x.s).concat(st.stations.filter((s) => cur.here && haversine([cur.p.lat!, cur.p.lng!], [s.lat, s.lng]) < 1500))
       : st.stations.filter((s) => info.some((r) => r.here && haversine([r.p.lat!, r.p.lng!], [s.lat, s.lng]) < 1200))
-  const uniq = [...new Map(shownStations.map((s) => [s.id, s])).values()]
+  const uniq = [...new Map(shownStations.concat(areaStn ? [areaStn] : []).map((s) => [s.id, s])).values()]
 
   // What covers the map on a phone: chips at the top; sheet (plus the card strip while the sheet is collapsed) at the bottom.
   const stripShown = phone && snap === 'peek' && strip.length > 0
@@ -302,6 +310,7 @@ export default function MapPage() {
         <span className="ml-auto text-xs text-ink/45">{shown.length} of {info.length}</span>
       </div>
     </div>
+    <WhereToLook focus={area} onFocus={pickArea} />
     {!!missingW.length && (
       <div className="rise space-y-2 rounded-2xl bg-amber-50 p-3 text-sm text-amber-900">
         <b>{missingW.map((w) => w.name).join(', ')}</b> {missingW.length > 1 ? "don't" : "doesn't"} have a location yet.
@@ -331,12 +340,14 @@ export default function MapPage() {
           <div ref={introEl} className="intro mx-mapbox h-[58dvh] min-h-[300px] overflow-hidden rounded-3xl shadow-lg ring-1 ring-black/5 lg:h-[calc(100dvh-9.5rem)]" style={{ cursor: pick ? 'crosshair' : undefined }}>
             <MapContainer ref={map} center={[3.12, 101.66]} zoom={12} minZoom={10} maxZoom={17} maxBounds={KLANG_VALLEY} maxBoundsViscosity={0.9} className="h-full w-full">
               <TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> contributors' keepBuffer={4} maxZoom={17} url={sync === 'local' ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' : '/tiles/{z}/{x}/{y}.png'} />
-              <View points={points} focus={cur?.here ? [cur.p.lat!, cur.p.lng!] : undefined} coverRef={coverRef} autoRef={autoRef} onUserMove={() => !desk && setMoved(true)} />
+              <View points={points} focus={cur?.here ? [cur.p.lat!, cur.p.lng!] : areaStn ? [areaStn.lat, areaStn.lng] : undefined} coverRef={coverRef} autoRef={autoRef} onUserMove={() => !desk && setMoved(true)} />
               {pick && <Picker on={place} />}
               {cur?.here && cur.near.map(({ s }) => { const l = line('s' + s.id); return l ? <Drawn key={sig + 's' + s.id} positions={l} color={KINDS[s.kind]} weight={4} opacity={0.85} /> : <Polyline key={'f' + s.id} positions={[[cur.p.lat!, cur.p.lng!], [s.lat, s.lng]]} pathOptions={{ color: KINDS[s.kind], weight: 2, opacity: 0.4, dashArray: '3 6' }} /> })}
               {cur?.here && wps.map((w) => { const l = line('w' + w.id); return l ? <Drawn key={sig + 'w' + w.id} positions={l} color={w.color} weight={5} opacity={0.85} /> : <Polyline key={'f' + w.id} positions={[[cur.p.lat!, cur.p.lng!], [w.lat!, w.lng!]]} pathOptions={{ color: w.color, weight: 3, opacity: 0.4, dashArray: '6 8' }} /> })}
               {cur?.here && wps.map((w) => { const l = line('b' + w.id); return l ? <Drawn key={sig + 'b' + w.id} positions={l} color={w.color} weight={3} opacity={0.6} /> : null })}
-              {(allStations ? [] : uniq).map((s) => <Marker key={s.id} position={[s.lat, s.lng]} icon={stationIcon(s)} zIndexOffset={500}><Tooltip permanent={!!cur} direction="right" offset={[s.kinds && s.kinds.length > 1 ? 40 : 22, 0]}>{s.name}</Tooltip><Popup><b>{s.name}</b><br />{(s.kinds ?? [s.kind]).join(' + ')}{s.lines?.length ? ' · ' + s.lines.join(', ') : ''}</Popup></Marker>)}
+              {(allStations ? [] : uniq).map((s) => <Marker key={s.id + (s.id === area ? '*' : '')} position={[s.lat, s.lng]} icon={stationIcon(s)} zIndexOffset={500}><Tooltip permanent={!!cur || s.id === area} direction="right" offset={[s.kinds && s.kinds.length > 1 ? 40 : 22, 0]}>{s.name}</Tooltip><Popup><b>{s.name}</b><br />{(s.kinds ?? [s.kind]).join(' + ')}{s.lines?.length ? ' · ' + s.lines.join(', ') : ''}</Popup></Marker>)}
+              {areaStn && <Circle center={[areaStn.lat, areaStn.lng]} radius={NEAR_M} interactive={false} pathOptions={{ color: '#4148bc', weight: 2, dashArray: '6 6', fillOpacity: 0.07 }} />}
+              {areaStn && allStations && <Marker position={[areaStn.lat, areaStn.lng]} icon={stationIcon(areaStn)} zIndexOffset={500}><Tooltip permanent direction="right" offset={[areaStn.kinds && areaStn.kinds.length > 1 ? 40 : 22, 0]}>{areaStn.name}</Tooltip></Marker>}
               {allStations && <MarkerClusterGroup chunkedLoading disableClusteringAtZoom={15}>{st.stations.map((s) => <Marker key={s.id} position={[s.lat, s.lng]} icon={stationIcon(s)}><Popup><b>{s.name}</b><br />{(s.kinds ?? [s.kind]).join(' + ')}</Popup></Marker>)}</MarkerClusterGroup>}
               {wps.map((w) => (
                 <Marker key={w.id} draggable={!phone} position={[w.lat!, w.lng!]} icon={workIcon(w.color)} zIndexOffset={800} eventHandlers={{ dragend: (e) => { const { lat, lng } = (e.target as L.Marker).getLatLng(); place2('w', w.id, lat, lng) } }}>
@@ -442,7 +453,8 @@ function Details({ p, wps, st, leg, onClose, inline, onMove }: { p: Property; wp
     <section aria-label={`Details for ${p.name || 'this listing'}`} className={inline ? 'rise rounded-3xl bg-white p-4 shadow-sm ring-1 ring-black/5'
       : 'rise absolute bottom-3 left-3 z-[1000] max-h-[66%] w-[400px] overflow-y-auto overscroll-contain rounded-3xl bg-white/95 p-4 shadow-2xl backdrop-blur-xl'}>
       <div className="mb-3 flex items-start justify-between gap-2"><div className="min-w-0"><div className="font-semibold leading-tight">{p.name}</div><div className="text-xs text-ink/60">{p.area || p.address} · {rm0(p.rent)}/mo</div></div>
-        <div className="flex shrink-0 gap-1.5">{onMove && <button className="btn py-0.5" onClick={onMove}>Move pin</button>}<button className="btn py-0.5" onClick={() => downloadReport(p, st).then(() => toast('Report saved. Open it, or print it to PDF to send around.'), () => toast('Could not make the report.', { tone: 'warn' }))}>Report</button>{link && <a className="btn py-0.5" href={link} target="_blank" rel="noreferrer">Listing ↗</a>}<button className="btn py-0.5" onClick={onClose} aria-label="Close details">✕</button></div></div>
+        <button className="btn shrink-0 py-0.5" onClick={onClose} aria-label="Close details">✕</button></div>
+      <div className="mb-3 flex flex-wrap gap-2">{onMove && <button className="btn py-0.5" onClick={onMove}>Move pin</button>}<button className="btn py-0.5" onClick={() => downloadReport(p, st).then(() => toast('Report saved. Open it, or print it to PDF to send around.'), () => toast('Could not make the report.', { tone: 'warn' }))}>Report</button>{link && <a className="btn py-0.5" href={link} target="_blank" rel="noreferrer">Listing ↗</a>}</div>
       <div className="space-y-3">
         {wps.map((w, wi) => {
           const d = st.commutes[ckey(p.id, w.id, 'driving')], rush = getRush(ckey(p.id, w.id, 'driving'), d?.sig), wk = st.commutes[ckey(p.id, w.id, 'walking')], o = trainRoute(p, w, st.stations), tt = o ? timedTrip(o.a.id, o.b.id, { changeMin: st.settings.changeMin }) : null

@@ -55,6 +55,10 @@ The listing details show how long each train journey takes: time in the train, t
 
 The timetable is saved in `src/data/timetable.json`. Refresh it with `python scripts/build-timetable.py` (downloads an 80 KB zip, then prints which stations matched). The current feed says its service dates end on 31 Dec 2026, so refresh it when a newer one is published.
 
+## Where to look
+
+On the Map page, the closed "Where to look" panel ranks LRT, MRT and monorail stations by how well they suit everyone's workplaces. For each station it takes the timetable journey (weekday around 7:30, waits and changes included) to every workplace, plus the last walk from the exit station as a straight line at 80 m a minute. The score is the average per person and the longest trip counted equally, and a workplace with more counted housemates weighs more. Workplaces nobody counted is going to are left out. Tap a station to see it on the map with a 1 km ring. It also shows how many saved listings are inside that ring and how many food places are nearby. Rent, the walk from the station to a home and driving are not part of it, and places served only by KTM or ERL are not ranked. The ranking is worked out only when the panel is opened. The logic is in `src/lib/areas.ts`.
+
 ## What is saved where
 
 `data/` holds `properties.csv`, `tenants.csv`, `workplaces.csv` and `meta.json` (costs settings, saved scenarios, cached drive times). Each save writes a new file and swaps it in, so a crash cannot leave a half-written file. Two people saving at once: the second save is refused, the app loads the other person's version and says so; the app also checks for changes every 15 seconds.
