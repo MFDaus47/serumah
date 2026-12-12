@@ -28,7 +28,8 @@ export function checkListingUrl(raw) {
   if (u.protocol !== 'https:' || u.username || u.password || (u.port && u.port !== '443')) return ''
   if (!ALLOWED_HOSTS.has(u.hostname.toLowerCase())) return ''
   // Only listing pages: keeps the feature to its one job and the endpoint useless as a general fetcher.
-  if (!/^\/property-listing\/[A-Za-z0-9._~%-]+\/?(?:markdown\/?)?$/.test(u.pathname)) return ''
+  // The Malay site (/bm/senarai-hartanah/...) is the same listing in another language.
+  if (!/^\/(?:property-listing|bm\/senarai-hartanah)\/[A-Za-z0-9._~%-]+\/?(?:markdown\/?)?$/.test(u.pathname)) return ''
   return `https://www.propertyguru.com.my${u.pathname.replace(/\/markdown\/?$/, '').replace(/\/$/, '')}` // query and #hash dropped: they are tracking, not content
 }
 
@@ -210,9 +211,9 @@ export function parseListing(html, pageUrl = '') {
   const get = (k) => home[k] ?? listing[k]
   const f = {}
 
-  const sale = /Sell/i.test(String(offer.businessFunction ?? '')) || /\bfor sale\b/i.test(ogTitle)
+  const sale = /Sell/i.test(String(offer.businessFunction ?? '')) || /\b(?:for sale|untuk dijual)\b/i.test(ogTitle)
   // "Condominium for Rent at Desa Kudalari - Agent Name" -> "Desa Kudalari"
-  const fromTitle = ogTitle.match(/\bfor (?:rent|sale) at (.+?)(?:\s+-\s+[^-]+)?$/i)?.[1]
+  const fromTitle = ogTitle.match(/\b(?:for|untuk) (?:rent|sale|disewa|dijual) at (.+?)(?:\s+-\s+[^-]+)?$/i)?.[1]
   f.name = clean(get('name')) || clean(fromTitle) || undefined
 
   if (!sale) {
@@ -227,7 +228,7 @@ export function parseListing(html, pageUrl = '') {
   const geo = get('geo'), lat = Number(geo?.latitude), lng = Number(geo?.longitude)
   if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && (lat !== 0 || lng !== 0)) { f.lat = lat; f.lng = lng }
 
-  f.type = clean(get('accommodationCategory'), 60) || clean(ogTitle.match(/^(.+?)\s+for (?:rent|sale)\b/i)?.[1], 60) || undefined
+  f.type = clean(get('accommodationCategory'), 60) || clean(ogTitle.match(/^(.+?)\s+(?:for|untuk) (?:rent|sale|disewa|dijual)\b/i)?.[1], 60) || undefined
   const extra = [].concat(get('additionalProperty') ?? [])
   f.furnishing = furnishing(extra.find((p) => /furnish/i.test(String(p?.name)))?.value) ?? (/\b(fully|partially|un)\s?furnished\b/i.test(desc) ? furnishing(desc.match(/\b(fully|partially|un)\s?furnished\b/i)[0]) : undefined)
   const am = [].concat(get('amenityFeature') ?? []).filter((a) => a && a.value !== false).map((a) => clean(a.name, 60)).filter(Boolean)
