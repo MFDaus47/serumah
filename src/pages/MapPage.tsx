@@ -16,6 +16,7 @@ import { prefersReducedMotion, useLayout } from '../lib/useLayout'
 import { BottomSheet } from '../map/BottomSheet'
 import { CardStrip } from '../map/CardStrip'
 import { timedTrip, type TimedTrip } from '../lib/timetable'
+import { around, CATS, useSnapshot } from '../lib/neighbourhood'
 import { getRush, range, typicalMin, useRush } from '../lib/rush'
 import { FilterChips } from '../map/FilterChips'
 import type { AppState, Property, Station, Workplace } from '../types'
@@ -405,6 +406,21 @@ function useBottom<T extends HTMLElement>() {
   return [ref, h] as const
 }
 
+/** What is near the listing: how many places within 500 m and how far the nearest is, from an OpenStreetMap snapshot. */
+function Around({ p }: { p: Property }) {
+  const snap = useSnapshot(), { lat, lng } = p
+  const a = useMemo(() => (snap && lat != null && lng != null ? around(snap, lat, lng) : null), [snap, lat, lng]) // ~18,000 distances: only redo it when the pin moves
+  if (!snap || !a) return null
+  return (
+    <div className="mb-3 rounded-2xl bg-black/[.04] p-3 text-sm">
+      <div className="mb-1.5 font-medium">Around here</div>
+      <div className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1">
+        {CATS.map(([k, label]) => <Fragment key={k}><span className="text-ink/60">{label}</span><span className="text-right">{k === 'food' ? <><b>{a[k].count}</b> within 500 m</> : a[k].nearest == null ? '—' : <>nearest <b>{metres(a[k].nearest)}</b>{a[k].count > 1 ? <span className="text-xs text-ink/45"> · {a[k].count} within 500 m</span> : ''}</>}</span></Fragment>)}
+      </div>
+      <p className="mt-1.5 text-[11px] leading-snug text-ink/50">Straight-line distances, not walking. Only places mapped in OpenStreetMap are counted, so a low number can mean unmapped, especially gyms. Snapshot from {snap.fetched}.</p>
+    </div>)
+}
+
 /** The card over the map: drive, walk and train for each workplace. */
 function Details({ p, wps, st, leg, onClose, inline, onMove }: { p: Property; wps: Workplace[]; st: AppState; leg: (k: string) => Leg | undefined; onClose: () => void; inline?: boolean; onMove?: () => void }) {
   useRush() // redraw when a rush-hour time arrives
@@ -417,6 +433,7 @@ function Details({ p, wps, st, leg, onClose, inline, onMove }: { p: Property; wp
       : 'rise absolute bottom-3 left-3 z-[1000] max-h-[66%] w-[400px] overflow-y-auto overscroll-contain rounded-3xl bg-white/95 p-4 shadow-2xl backdrop-blur-xl'}>
       <div className="mb-3 flex items-start justify-between gap-2"><div className="min-w-0"><div className="font-semibold leading-tight">{p.name}</div><div className="text-xs text-ink/60">{p.area || p.address} · {rm0(p.rent)}/mo</div></div>
         <div className="flex shrink-0 gap-1.5">{onMove && <button className="btn py-0.5" onClick={onMove}>Move pin</button>}{link && <a className="btn py-0.5" href={link} target="_blank" rel="noreferrer">Listing ↗</a>}<button className="btn py-0.5" onClick={onClose} aria-label="Close details">✕</button></div></div>
+      <Around p={p} />
       <div className="space-y-3">
         {wps.map((w, wi) => {
           const d = st.commutes[ckey(p.id, w.id, 'driving')], rush = getRush(ckey(p.id, w.id, 'driving'), d?.sig), wk = st.commutes[ckey(p.id, w.id, 'walking')], o = trainRoute(p, w, st.stations), tt = o ? timedTrip(o.a.id, o.b.id, { changeMin: st.settings.changeMin }) : null
@@ -437,7 +454,7 @@ function Details({ p, wps, st, leg, onClose, inline, onMove }: { p: Property; wp
         })}
         {!wps.length && <div className="text-sm text-ink/60">Add workplace locations to see routes.</div>}
       </div>
-      <p className="mt-2 text-[11px] text-ink/50">Train times come from the published weekday timetable at about 07:30 (Prasarana, via data.gov.my, CC BY 4.0). They are not live, so delays are not included, and only LRT, MRT and Monorail have them: KTM and ERL show the route only. A change allows the minutes set on the Costs page. Drive times assume empty roads unless shown as a range to typical rush-hour traffic (a TomTom estimate, not live traffic). “Straight” means the walking route hasn't loaded.</p>
+      <p className="mt-2 text-[11px] text-ink/50">Places nearby are from an OpenStreetMap snapshot (© OpenStreetMap contributors, ODbL). Train times come from the published weekday timetable at about 07:30 (Prasarana, via data.gov.my, CC BY 4.0). They are not live, so delays are not included, and only LRT, MRT and Monorail have them: KTM and ERL show the route only. A change allows the minutes set on the Costs page. Drive times assume empty roads unless shown as a range to typical rush-hour traffic (a TomTom estimate, not live traffic). “Straight” means the walking route hasn't loaded.</p>
     </section>)
 }
 
