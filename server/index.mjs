@@ -103,7 +103,7 @@ export function createApp({ dataDir, accessCode = '', distDir, trustProxy = fals
   // Typical rush-hour drive times for one property-to-workplace trip (2 TomTom requests). The key stays on the server, and no
   // result is kept anywhere (TomTom's terms forbid it). 503, not 429, for "not now": the app reads 429 as a wrong access code.
   async function trafficRoute(req, res) {
-    if (!tomtomKey) return json(res, 503, { error: 'Rush-hour times are not set up on this server.', code: 'off' })
+    if (!tomtomKey) return json(res, 200, { off: true }) // 200, not an error: this is normal, and a failed request would show in the console on every visit
     let b; try { b = JSON.parse(await readBody(req, 2048)) } catch { return json(res, 400, { error: 'Send from and to' }) }
     const ok = (p) => p && Number.isFinite(p.lat) && Number.isFinite(p.lng) && Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180
     if (!ok(b.from) || !ok(b.to)) return json(res, 400, { error: 'Send from and to' })

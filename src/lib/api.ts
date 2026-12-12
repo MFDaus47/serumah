@@ -59,6 +59,7 @@ export const api = {
   },
   async traffic(from: { lat: number; lng: number }, to: { lat: number; lng: number }): Promise<Rush> {
     const r = await call('/traffic', { method: 'POST', body: JSON.stringify({ from, to }) }), j = await body(r)
+    if (j.off) throw Object.assign(new TrafficOff('Rush-hour times are not set up'), { code: 'off' })
     if (r.status === 503) throw Object.assign(new TrafficOff(j.error), { code: j.code as string })
     if (!r.ok) throw new Error(j.error ?? 'Could not get rush-hour times')
     return j

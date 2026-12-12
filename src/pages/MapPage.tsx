@@ -129,6 +129,8 @@ export default function MapPage() {
   const [locating, setLocating] = useState(false)
   const { lost } = useAuto()
   const rv = useRush() // changes when a typical rush-hour time arrives
+  const introEl = useRef<HTMLDivElement>(null)
+  useEffect(() => { const t = setTimeout(() => introEl.current?.classList.remove('intro'), 2400); return () => clearTimeout(t) }, []) // pins animate in once; see .intro in index.css
   const n = headcount(st.tenants, st.settings)
 
   const wps = st.workplaces.filter((w) => w.active && w.lat != null)
@@ -322,7 +324,7 @@ export default function MapPage() {
           <span className="ml-auto">{stationSwitch}</span>
         </div>}
         <div className="mx-stage relative">
-          <div className="mx-mapbox h-[58dvh] min-h-[300px] overflow-hidden rounded-3xl shadow-lg ring-1 ring-black/5 lg:h-[calc(100dvh-9.5rem)]" style={{ cursor: pick ? 'crosshair' : undefined }}>
+          <div ref={introEl} className="intro mx-mapbox h-[58dvh] min-h-[300px] overflow-hidden rounded-3xl shadow-lg ring-1 ring-black/5 lg:h-[calc(100dvh-9.5rem)]" style={{ cursor: pick ? 'crosshair' : undefined }}>
             <MapContainer ref={map} center={[3.12, 101.66]} zoom={12} minZoom={10} maxZoom={17} maxBounds={KLANG_VALLEY} maxBoundsViscosity={0.9} className="h-full w-full">
               <TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> contributors' keepBuffer={4} maxZoom={17} url={sync === 'local' ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' : '/tiles/{z}/{x}/{y}.png'} />
               <View points={points} focus={cur?.here ? [cur.p.lat!, cur.p.lng!] : undefined} coverRef={coverRef} autoRef={autoRef} onUserMove={() => !desk && setMoved(true)} />

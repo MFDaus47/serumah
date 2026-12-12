@@ -208,7 +208,7 @@ body:has(.mx[data-layout="phone"]) .toasts { top: calc(var(--hdr) + 64px); botto
 .lpin-wrap { border-radius: 12px; }
 .lpin-wrap:focus-visible { outline: 3px solid var(--color-signal); outline-offset: 2px; }
 .lpin { position: relative; width: 36px; height: 46px; margin: 4px auto 0; transform-origin: 50% 100%;
-  transition: transform .28s cubic-bezier(.34, 1.56, .64, 1), opacity .2s; animation: drop .55s cubic-bezier(.34, 1.56, .64, 1) backwards; }
+  transition: transform .28s cubic-bezier(.34, 1.56, .64, 1), opacity .2s; }
 .lpin-body { display: block; overflow: visible; filter: drop-shadow(0 2px 2px #0007) drop-shadow(0 0 1px #0009); }
 .lpin-shape { fill: var(--color-signal); stroke: #fff; stroke-width: 2.5; transition: fill .2s; }
 .lpin-house { fill: #fff; transition: fill .2s; }
@@ -230,12 +230,18 @@ body:has(.mx[data-layout="phone"]) .toasts { top: calc(var(--hdr) + 64px); botto
 /* Clusters of listings: same house + brand colour so they read as "listings here", with the count. */
 .lpin-cluster { display: flex; width: 48px; height: 48px; align-items: center; justify-content: center; gap: 2px; border-radius: 9999px;
   background: var(--color-signal); color: #fff; font-size: 15px; font-weight: 800; border: 3px solid #fff;
-  box-shadow: 0 0 0 5px #3c5ac840, 0 2px 6px #0007; animation: pop .4s cubic-bezier(.34, 1.56, .64, 1) backwards; }
+  box-shadow: 0 0 0 5px #3c5ac840, 0 2px 6px #0007; }
 .lpin-cluster svg { fill: currentColor; }
 .lpin-cluster-wrap { border-radius: 9999px; }
 .lpin-cluster-wrap:focus-visible { outline: 3px solid var(--color-ink); outline-offset: 2px; }
-.pin-w { width: 26px; height: 26px; border-radius: 8px; animation: drop .6s cubic-bezier(.34, 1.56, .64, 1) backwards, ring 2.6s ease-out 1s infinite; }
-.stn { display: flex; height: 20px; overflow: hidden; border-radius: 7px; border: 2px solid #fff; font-size: 10px; font-weight: 800; letter-spacing: .02em; color: #fff; box-shadow: 0 1px 4px #0006; animation: pop .4s cubic-bezier(.34, 1.56, .64, 1) backwards; }
+.pin-w { width: 26px; height: 26px; border-radius: 8px; }
+.stn { display: flex; height: 20px; overflow: hidden; border-radius: 7px; border: 2px solid #fff; font-size: 10px; font-weight: 800; letter-spacing: .02em; color: #fff; box-shadow: 0 1px 4px #0006; }
+/* Pins arrive with a small entrance, once, when the map first shows (the .intro class is on for its first 2.4 s). Leaflet and the
+   cluster layer re-create pin elements whenever the map zooms or a place is found, and an animation on the element itself would
+   replay every time: pins pulsing for seconds after each load. */
+.intro .lpin { animation: drop .55s cubic-bezier(.34, 1.56, .64, 1) backwards; }
+.intro .lpin-cluster, .intro .stn { animation: pop .4s cubic-bezier(.34, 1.56, .64, 1) backwards; }
+.intro .pin-w { animation: drop .6s cubic-bezier(.34, 1.56, .64, 1) backwards, ring 1.4s ease-out .7s; }
 .stn span { display: grid; flex: 1; place-items: center; padding: 0 3px; }
 .marker-cluster-small, .marker-cluster-medium, .marker-cluster-large { background: #3c5ac833; }
 .marker-cluster-small div, .marker-cluster-medium div, .marker-cluster-large div { background: linear-gradient(135deg, #4148bc, #2fa6f8); color: #fff; font-weight: 700; }
