@@ -33,6 +33,12 @@ By default drive times assume empty roads. If you set `TOMTOM_KEY` in `.env` (a 
 
 TomTom's terms forbid storing or caching its results, so these times are never written to the CSV files, the server or browser storage. They are fetched again on each visit (2 requests per trip), which TomTom's free plan covers many times over. Without a key, nothing changes.
 
+## Sharing a listing
+
+Press **Share** on a listing to copy a link you can send to someone outside the group, such as a parent. The link opens a read-only page with the listing's own facts: photos, rent, rooms, deposits, facilities and a map. It never shows your notes, star, status, housemates, workplaces, commute times or cost split. It needs no access code, and search engines are told to ignore it.
+
+The address is long and random, so it cannot be guessed. Press **Stop sharing** and the link stops working at once; sharing again makes a new address. Deleting the listing also turns its link off. Share links are kept in `shares.json` in the data folder, so back that file up with the others.
+
 ## Train times
 
 The listing details show how long each train journey takes: time in the train, the average wait for the next train (half of the gap between trains), and a walking allowance for each change (Costs page, default 5 minutes, because the timetable has no platform-to-platform walking times). The numbers come from Prasarana's official timetable on data.gov.my (CC BY 4.0), for a weekday around 07:30. They are not live, so delays are not included. Only LRT, MRT and Monorail are covered; KTM Komuter and ERL show the route without times.

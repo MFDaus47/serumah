@@ -2,11 +2,12 @@
 import { createServer } from 'node:http'
 import { readFileSync, existsSync, statSync, mkdirSync, writeFileSync, renameSync, readdirSync, unlinkSync } from 'node:fs'
 import { join, dirname, extname, normalize, resolve, sep } from 'node:path'
-import { timingSafeEqual } from 'node:crypto'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { TABLES, csvOf, readDb, readRev, writeDb } from './db.mjs'
 import { checkListingUrl, limiter, memo, previewListing } from './preview.mjs'
 import { peakTimes } from './traffic.mjs'
+import { renderShare } from './share.mjs'
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain' }
 const MAX_BODY = 15 * 1024 * 1024
@@ -90,12 +91,46 @@ export function createApp({ dataDir, accessCode = '', distDir, trustProxy = fals
     json(res, 401, { error: 'Wrong access code' }); return false
   }
 
+  // Share links: one secret address per listing, kept in shares.json (token -> listing id). Not part of the synced app
+  // state, so a person with the app open cannot overwrite or copy it by saving. Deleting the entry turns the link off.
+  const sharesFile = join(dataDir, 'shares.json')
+  const readShares = () => { try { return JSON.parse(readFileSync(sharesFile, 'utf8')) } catch { return {} } }
+  const writeShares = (o) => { mkdirSync(dataDir, { recursive: true }); const tmp = sharesFile + '.tmp'; writeFileSync(tmp, JSON.stringify(o)); renameSync(tmp, sharesFile) }
+  const shareLimit = limiter(60, 60_000) // page views per visitor per minute; the 144-bit address cannot be guessed, this just stops hammering
+
+  async function shareApi(req, res) {
+    const shares = readShares()
+    if (req.method === 'GET') { const byListing = {}; for (const [t, id] of Object.entries(shares)) byListing[id] = t; return json(res, 200, byListing) }
+    let id; try { id = JSON.parse(await readBody(req, 1024)).propertyId } catch { /* falls through to the error below */ }
+    if (typeof id !== 'string' || !id) return json(res, 400, { error: 'Send the listing id' })
+    if (req.method === 'POST') {
+      if (!(readDb(dataDir)?.state.properties ?? []).some((p) => p.id === id)) return json(res, 404, { error: 'That listing is not saved yet. Wait for Saved, then try again.' })
+      const have = Object.keys(shares).find((t) => shares[t] === id)
+      if (have) return json(res, 200, { token: have })
+      const token = randomBytes(18).toString('base64url'); shares[token] = id; writeShares(shares)
+      return json(res, 200, { token })
+    }
+    if (req.method === 'DELETE') { for (const t of Object.keys(shares)) if (shares[t] === id) delete shares[t]; writeShares(shares); return json(res, 200, { ok: true }) }
+    return json(res, 405, { error: 'Not allowed' })
+  }
+
+  // The public page. Open to anyone with the address, so it only ever shows the listing's own facts (see share.mjs).
+  function sharePage(req, res, url) {
+    const wait = shareLimit(ipOf(req)); if (wait) { res.writeHead(429, { 'Retry-After': String(wait) }); return res.end() }
+    const m = url.pathname.match(/^\/share\/([A-Za-z0-9_-]{20,40})$/)
+    const id = m && readShares()[m[1]], p = id && (readDb(dataDir)?.state.properties ?? []).find((x) => x.id === id)
+    if (!p) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end('This link is not shared any more.') }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow', 'Referrer-Policy': 'no-referrer' })
+    res.end(req.method === 'HEAD' ? undefined : renderShare(p))
+  }
+
   async function api(req, res, url) {
     if (url.pathname === '/api/health') return json(res, 200, { ok: true, locked: !!accessCode })
     if (!authed(req, res)) return
     if (url.pathname === '/api/rev' && req.method === 'GET') return json(res, 200, { rev: readRev(dataDir) }) // polled often, so keep it cheap
     if (url.pathname === '/api/preview' && req.method === 'POST') return previewRoute(req, res)
     if (url.pathname === '/api/traffic' && req.method === 'POST') return trafficRoute(req, res)
+    if (url.pathname === '/api/share') return shareApi(req, res)
     return heavy(() => data(req, res, url))
   }
 
@@ -197,6 +232,7 @@ export function createApp({ dataDir, accessCode = '', distDir, trustProxy = fals
       if (url.pathname.startsWith('/api/')) return await api(req, res, url)
       if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end() }
       if (url.pathname.startsWith('/tiles/')) return await tile(req, res, url)
+      if (url.pathname.startsWith('/share/')) return sharePage(req, res, url)
       files(req, res, url)
     } catch (e) { console.error(e); if (!res.headersSent) json(res, 500, { error: 'Server error' }); else res.end() }
   })

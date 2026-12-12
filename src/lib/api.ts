@@ -12,6 +12,7 @@ export function takeInvite(): string {
   history.replaceState(null, '', location.pathname + location.search)
   try { return decodeURIComponent(m[1]).trim() } catch { return '' }
 }
+export const shareUrl = (token: string) => `${location.origin}/share/${token}`
 export const inviteLink = () => getCode() ? `${location.origin}${location.pathname}#join=${encodeURIComponent(getCode())}` : ''
 export class Conflict extends Error { rev = 0 }
 export class NoServer extends Error {}
@@ -64,5 +65,13 @@ export const api = {
     if (!r.ok) throw new Error(j.error ?? 'Could not get rush-hour times')
     return j
   },
+  /** Share links: listing id -> secret address. The address opens a read-only page for anyone, no code needed. */
+  async shares(): Promise<Record<string, string>> { const r = await call('/share'); if (!r.ok) throw new Error('Could not load share links'); return body(r) },
+  async share(propertyId: string): Promise<string> {
+    const r = await call('/share', { method: 'POST', body: JSON.stringify({ propertyId }) }), j = await body(r)
+    if (!r.ok) throw new Error(j.error ?? 'Could not make a link')
+    return j.token
+  },
+  async unshare(propertyId: string): Promise<void> { const r = await call('/share', { method: 'DELETE', body: JSON.stringify({ propertyId }) }); if (!r.ok) throw new Error('Could not stop sharing') },
   async csv(table: string): Promise<Blob> { const r = await call('/csv/' + table); if (!r.ok) throw new Error('Download failed'); return r.blob() },
 }
