@@ -35,9 +35,13 @@ TomTom's terms forbid storing or caching its results, so these times are never w
 
 ## Around here (the neighbourhood)
 
-The listing details show how many food places are within 500 m and how far the nearest grocery, gym, laundromat and mosque or surau is. These are straight-line distances, not walking distances. The places come from OpenStreetMap (© OpenStreetMap contributors, ODbL), saved once in `src/data/neighbourhood.json` (about 177 KB, loaded only when you open a listing's details). Only places someone has mapped are counted, so a low number can mean "not mapped yet", especially for gyms.
+At the bottom of a listing's details, a closed "Around here" section summarises what is near it. Open it to see the nearest named food places, groceries, gyms, laundromats and mosques or suraus, with straight-line distances (not walking distances) and how many are within 500 m. The places come from OpenStreetMap (© OpenStreetMap contributors, ODbL), saved once in `src/data/neighbourhood.json` (about 470 KB, loaded only when you open a listing's details). Only places someone has mapped appear, so a short list can mean "not mapped yet", especially for gyms.
 
 Refresh it with `python scripts/build-neighbourhood.py`. It sends about five small queries to the public Overpass service, one at a time with pauses, and stops if the service refuses it. Please do not run it often.
+
+## Listing report
+
+The **Report** button (on a listing card and in the map details) saves one listing as a single web page: cost per person, getting to each workplace (drive, walk, train), the place, the nearest stations, and the nearby lists. Open the file in a browser and print it to PDF to send around. It has no script and no outside files. It includes housemate names (who works where) but not your notes or the listing status. Rush-hour drive times are left out because they are fetched live and never stored.
 
 ## Sharing a listing
 
