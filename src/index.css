@@ -162,6 +162,12 @@ body:has(.mx[data-layout="phone"]) .toasts { top: calc(var(--hdr) + 64px); botto
 .area-btn, .pick-note { display: inline-flex; align-items: center; gap: .5rem; border-radius: 9999px; background: #fff; padding: .55rem 1rem; font-size: .875rem; font-weight: 600; color: var(--color-ink); box-shadow: 0 0 0 1px #0000000d, 0 6px 18px -6px #1a245973; }
 .area-btn { min-height: 40px; cursor: pointer; color: var(--color-signal); }
 .pick-note { color: #3347ac; padding-right: .4rem; }
+/* "Best areas" layer (src/map/BestAreas.tsx): the colour key, the numbered best spots and the card for a tapped spot */
+.best-key { max-width: min(320px, calc(100vw - 24px)); border-radius: 14px; background: #fffffff2; padding: .45rem .75rem; font-size: .75rem; line-height: 1.35; box-shadow: 0 0 0 1px #0000000d, 0 6px 18px -6px #1a245973; }
+.mx[data-layout="desktop"] .best-key { max-width: none; padding: .15rem .75rem; box-shadow: 0 0 0 1px #0000000d; } /* one line in the row above the map */
+.best-grad { display: inline-block; width: 64px; height: 8px; border-radius: 9999px; background: linear-gradient(90deg, rgb(16 160 110), rgb(245 180 40 / .45)); }
+.best-pin { display: grid; width: 28px; height: 28px; place-items: center; border-radius: 9999px; background: #0f7a55; color: #fff; font: 800 13px/1 system-ui, sans-serif; border: 2.5px solid #fff; box-shadow: 0 2px 6px #0006; cursor: pointer; }
+.best-card ul { margin-left: 0; }
 .map-fab { position: absolute; right: max(12px, env(safe-area-inset-right)); bottom: calc(var(--cover, 0px) + 28px); z-index: 1050; display: grid; width: 44px; height: 44px; place-items: center;
   border-radius: 9999px; background: #fff; color: var(--color-signal); cursor: pointer; box-shadow: 0 0 0 1px #0000000d, 0 6px 18px -6px #1a245973; transition: bottom .38s cubic-bezier(.2, .9, .25, 1), transform .15s; }
 .map-fab:active { transform: scale(.92); }
