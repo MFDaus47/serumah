@@ -39,19 +39,26 @@ At the bottom of a listing's details, a closed "Around here" section summarises 
 
 Refresh it with `python scripts/build-neighbourhood.py`. It sends about five small queries to the public Overpass service, one at a time with pauses, and stops if the service refuses it. Please do not run it often.
 
+## Pages
+
+- **Map**: every listing, workplace and station, with the Best areas layer. A short "Getting started" checklist sits at the top of the list until the group has workplaces located, real names in, and one real listing saved (or until you press Hide, which this browser remembers).
+- **Listings**: one card per place, with the price each of you pays, one bar per workplace for the train trip door to door (the same estimate as Best areas), and a track you tap to move it along: Considering, Contacted, Viewed, Shortlisted, Chosen. Reject, report, share and delete are under ⋯. **Compare** puts two to four places side by side (starred and shortlisted ones first) and marks the best value in each row.
+- **Workplaces** and **Housemates**: where each of you works, and who is coming. Housemates are grouped into those counting towards the split and those who are not; a dropdown sets each person's status.
+- **Costs**: pick a place and see what it costs each of you first; the allowance, dates, utilities, split and train-change minutes are folded under **Assumptions**.
+
 ## Listing report
 
-The **Report** button (on a listing card and in the map details) saves one listing as a single web page: cost per person, getting to each workplace (drive, walk, train), the place, the nearest stations, and the nearby lists. Open the file in a browser and print it to PDF to send around. It has no script and no outside files. It includes housemate names (who works where) but not your notes or the listing status. Rush-hour drive times are left out because they are fetched live and never stored.
+The **Report** button (under ⋯ on a listing card, and in the map details) saves one listing as a single web page: cost per person, getting to each workplace (drive, walk, train), the place, the nearest stations, and the nearby lists. Open the file in a browser and print it to PDF to send around. It has no script and no outside files. It includes housemate names (who works where) but not your notes or the listing status. Rush-hour drive times are left out because they are fetched live and never stored.
 
 ## Sharing a listing
 
-Press **Share** on a listing to copy a link you can send to someone outside the group, such as a parent. The link opens a read-only page with the listing's own facts: photos, rent, rooms, deposits, facilities and a map. It never shows your notes, star, status, housemates, workplaces, commute times or cost split. It needs no access code, and search engines are told to ignore it.
+Press **Share a read-only link** (under ⋯ on a listing) to copy a link you can send to someone outside the group, such as a parent. The link opens a read-only page with the listing's own facts: photos, rent, rooms, deposits, facilities and a map. It never shows your notes, star, status, housemates, workplaces, commute times or cost split. It needs no access code, and search engines are told to ignore it.
 
 The address is long and random, so it cannot be guessed. Press **Stop sharing** and the link stops working at once; sharing again makes a new address. Deleting the listing also turns its link off. Share links are kept in `shares.json` in the data folder, so back that file up with the others.
 
 ## Train times
 
-The listing details show how long each train journey takes: time in the train, the average wait for the next train (half of the gap between trains), and a walking allowance for each change (Costs page, default 5 minutes, because the timetable has no platform-to-platform walking times). The numbers come from Prasarana's official timetable on data.gov.my (CC BY 4.0), for a weekday around 07:30. They are not live, so delays are not included. Only LRT, MRT and Monorail are covered; KTM Komuter and ERL show the route without times.
+The listing details show how long each train journey takes: time in the train, the average wait for the next train (half of the gap between trains), and a walking allowance for each change (Costs page, under Assumptions, default 5 minutes, because the timetable has no platform-to-platform walking times). The numbers come from Prasarana's official timetable on data.gov.my (CC BY 4.0), for a weekday around 07:30. They are not live, so delays are not included. Only LRT, MRT and Monorail are covered; KTM Komuter and ERL show the route without times.
 
 The timetable is saved in `src/data/timetable.json`. Refresh it with `python scripts/build-timetable.py` (downloads an 80 KB zip, then prints which stations matched). The current feed says its service dates end on 31 Dec 2026, so refresh it when a newer one is published.
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useApp, uid } from '../store'
 import { Count, Empty, Field, Num, Title } from '../ui'
 import { costOf, headcount, monthsBetween, rm, rm0 } from '../lib/calc'
+import { comparePicks } from '../lib/progress'
 
 /** Ring that fills to show how much of the allowance the rent takes. */
 function Gauge({ used, allowance, per }: { used: number; allowance: number; per: number }) {
@@ -24,7 +25,7 @@ export default function Budget() {
   const { st, set } = useApp()
   const s = st.settings
   const n = headcount(st.tenants, s)
-  const [pid, setPid] = useState(st.properties.find((p) => p.arrangement === 'whole')?.id ?? '')
+  const [pid, setPid] = useState(comparePicks(st.properties)[0] ?? '') // starred or shortlisted first
   const [name, setName] = useState('')
   const setS = (p: Partial<typeof s>) => set((x) => ({ settings: { ...x.settings, ...p } }))
   const prop = st.properties.find((x) => x.id === pid)
@@ -37,20 +38,9 @@ export default function Budget() {
 
   return (
     <div>
-      <Title sub="What a place costs each of you. Everything is split equally.">Costs</Title>
-      <div className="card mb-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        <Field label="Allowance / person (RM)"><Num value={s.allowance} onChange={(v) => setS({ allowance: v ?? 0 })} /></Field>
-        <Field label="Stay starts"><input className="inp" type="date" value={s.start} onChange={(e) => setS({ start: e.target.value })} /></Field>
-        <Field label="Stay ends"><input className="inp" type="date" value={s.end} onChange={(e) => setS({ end: e.target.value })} /></Field>
-        <Field label="Change trains (min)"><Num value={s.changeMin} onChange={(v) => setS({ changeMin: v ?? 0 })} /></Field>
-        <Field label="Utilities (RM/mo)"><Num value={s.utilities} onChange={(v) => setS({ utilities: v ?? 0 })} /></Field>
-        <Field label="Internet (RM/mo)"><Num value={s.internet} onChange={(v) => setS({ internet: v ?? 0 })} /></Field>
-        <Field label="People (blank = auto)"><Num value={s.headcount ?? undefined} onChange={(v) => setS({ headcount: v ? Math.max(1, Math.floor(v)) : null })} /></Field>
-        <div className="col-span-2 text-sm text-ink/55 sm:col-span-3 lg:col-span-6">{months > 0 ? `${months.toFixed(1)} months` : <b className="text-red-600">The end date is before the start date.</b>} · splitting by {n}</div>
-      </div>
-
-      <div className="card mb-5">
-        <Field label="Pick a place" className="mb-4 block max-w-sm"><select className="inp" value={pid} onChange={(e) => setPid(e.target.value)}><option value="">Choose…</option>{st.properties.map((x) => <option key={x.id} value={x.id}>{x.name} ({rm(x.rent)})</option>)}</select></Field>
+      <Title sub="What a place costs each of you, split equally.">Costs</Title>
+      <div className="card mb-4">
+        <div className="hscroll mb-4" role="group" aria-label="Place">{st.properties.filter((x) => x.status !== 'Rejected' || x.id === pid).map((x) => <button key={x.id} className="chip" aria-pressed={x.id === pid} onClick={() => setPid(x.id)}>{x.favourite && '★ '}{x.name}</button>)}</div>
         {A && prop ? (
           <div key={prop.id} className="rise flex flex-wrap items-center gap-8">
             <Gauge used={A.perTenant} allowance={s.allowance} per={A.perTenant} />
@@ -65,6 +55,20 @@ export default function Budget() {
             </div>
           </div>) : <Empty icon="🧮">{st.properties.length ? 'Pick a place to see what it costs each of you.' : 'Add a listing first.'}</Empty>}
       </div>
+
+      <details className="card mb-6">
+        <summary><b>Assumptions</b><span className="text-ink/55">Allowance {rm0(s.allowance)}, {months > 0 ? `${months.toFixed(1)} months` : 'dates need fixing'}, split {n} ways, utilities {rm0(s.utilities)} and internet {rm0(s.internet)} a month unless a listing says otherwise</span></summary>
+        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <Field label="Allowance each (RM)"><Num value={s.allowance} onChange={(v) => setS({ allowance: v ?? 0 })} /></Field>
+          <Field label="Stay starts"><input className="inp" type="date" value={s.start} onChange={(e) => setS({ start: e.target.value })} /></Field>
+          <Field label="Stay ends"><input className="inp" type="date" value={s.end} onChange={(e) => setS({ end: e.target.value })} /></Field>
+          <Field label="Utilities (RM a month)"><Num value={s.utilities} onChange={(v) => setS({ utilities: v ?? 0 })} /></Field>
+          <Field label="Internet (RM a month)"><Num value={s.internet} onChange={(v) => setS({ internet: v ?? 0 })} /></Field>
+          <Field label="Split by (blank = who counts)"><Num value={s.headcount ?? undefined} onChange={(v) => setS({ headcount: v ? Math.max(1, Math.floor(v)) : null })} /></Field>
+          <Field label="Minutes to change trains" className="col-span-2 sm:col-span-1"><Num value={s.changeMin} onChange={(v) => setS({ changeMin: v ?? 0 })} /></Field>
+          <p className="col-span-2 self-end text-xs text-ink/50 sm:col-span-2 lg:col-span-5">{months > 0 ? 'Changing trains is used for train times on the Map and Listings; the timetable does not include walking between platforms.' : <b className="text-red-600">The end date is before the start date.</b>}</p>
+        </div>
+      </details>
 
       <h2 className="mb-2">Whole unit vs a private room</h2>
       <div className="card mb-5">

@@ -20,6 +20,7 @@ import { around, CATS, useSnapshot } from '../lib/neighbourhood'
 import { downloadReport } from '../lib/report'
 import { getRush, range, typicalMin, useRush } from '../lib/rush'
 import { FilterChips } from '../map/FilterChips'
+import { StartList } from '../map/StartList'
 import { BestCard, BestKey } from '../map/BestAreas'
 import { NEAR_M, planAreas, type Spot } from '../lib/areas'
 import { heatUrl } from '../map/heat'
@@ -308,6 +309,7 @@ export default function MapPage() {
 
   const list = <>
     {phone && details}
+    <StartList />
     <div className="card space-y-2.5 !p-3">
       <div className="flex items-center gap-2">
         <select className="inp min-w-0 !py-1.5" value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort">{Object.entries(SORTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
