@@ -115,7 +115,7 @@ export function createApp({ dataDir, accessCode = '', distDir, trustProxy = fals
     let link
     try { link = JSON.parse(await readBody(req, 4096)).url } catch { return json(res, 400, { error: 'Send {"url": "..."}' }) }
     const key = checkListingUrl(link) // the cleaned link: the same listing with different tracking tags is one cache entry
-    if (!key) return json(res, 400, { error: 'Only PropertyGuru listing links can be read (propertyguru.com.my/property-listing/...).' })
+    if (!key) return json(res, 400, { error: 'Only PropertyGuru listing links can be read (propertyguru.com.my/property-listing/... or /bm/senarai-hartanah/...).' })
     const hit = previewCache.get(key)
     if (hit) return json(res, 200, hit)
     const wait = previewLimit(ipOf(req))

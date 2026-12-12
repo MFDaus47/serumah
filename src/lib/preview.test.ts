@@ -42,6 +42,7 @@ describe('isListingLink', () => {
   it('knows PropertyGuru listing links', () => {
     expect(isListingLink(LINK)).toBe(true)
     expect(isListingLink(LINK.replace('www.', ''))).toBe(true)
+    expect(isListingLink('https://www.propertyguru.com.my/bm/senarai-hartanah/vista-lavender-untuk-disewa-oleh-tommy-yap-500225096')).toBe(true)
     expect(isListingLink('https://www.propertyguru.com.my/property-for-rent')).toBe(false)
     expect(isListingLink('https://www.mudah.my/x')).toBe(false)
     expect(isListingLink('not a link')).toBe(false)

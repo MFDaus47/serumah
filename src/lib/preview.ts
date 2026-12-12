@@ -5,7 +5,7 @@ import type { PreviewFields } from './api'
 export function isListingLink(v: string) {
   try {
     const u = new URL(v.trim())
-    return u.protocol === 'https:' && /^(www\.)?propertyguru\.com\.my$/i.test(u.hostname) && /^\/property-listing\/[^/]+/.test(u.pathname)
+    return u.protocol === 'https:' && /^(www\.)?propertyguru\.com\.my$/i.test(u.hostname) && /^\/(?:property-listing|bm\/senarai-hartanah)\/[^/]+/.test(u.pathname)
   } catch { return false }
 }
 

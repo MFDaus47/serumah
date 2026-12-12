@@ -61,6 +61,9 @@ describe('checkListingUrl', () => {
     expect(checkListingUrl(LISTING + '?utm_source=wa#photos')).toBe(LISTING)
     expect(checkListingUrl(LISTING.replace('www.', ''))).toBe(LISTING)
     expect(checkListingUrl(LISTING + '/markdown')).toBe(LISTING)
+    const BM = 'https://www.propertyguru.com.my/bm/senarai-hartanah/vista-lavender-untuk-disewa-oleh-tommy-yap-500225096'
+    expect(checkListingUrl(BM + '?utm_source=wa')).toBe(BM) // the Malay site
+    expect(checkListingUrl('https://www.propertyguru.com.my/bm/senarai-hartanah')).toBe('')
     expect(checkListingUrl('  ' + LISTING + '/  ')).toBe(LISTING)
   })
   it.each([
