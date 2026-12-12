@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Circle, CircleMarker, MapContainer, TileLayer, Marker, Pane, Popup, Polyline, Tooltip, useMap, useMapEvents } from 'react-leaflet'
+import { Circle, CircleMarker, ImageOverlay, MapContainer, TileLayer, Marker, Pane, Popup, Polyline, Tooltip, useMap, useMapEvents } from 'react-leaflet'
 import MarkerClusterGroup from 'react-leaflet-cluster'
 import L from 'leaflet'
 import 'react-leaflet-cluster/dist/assets/MarkerCluster.css'
@@ -21,7 +21,8 @@ import { downloadReport } from '../lib/report'
 import { getRush, range, typicalMin, useRush } from '../lib/rush'
 import { FilterChips } from '../map/FilterChips'
 import { WhereToLook } from '../map/WhereToLook'
-import { NEAR_M } from '../lib/areas'
+import { NEAR_M, planAreas, type Spot } from '../lib/areas'
+import { heatUrl } from '../map/heat'
 import type { AppState, Property, Station, Workplace } from '../types'
 
 // Icons are created once and never swapped, so their drop-in animation plays only when a pin first appears.
@@ -112,8 +113,10 @@ export default function MapPage() {
   const layout = useLayout()
   const phone = layout === 'phone', desk = layout === 'desktop'
   const [sel, setSelRaw] = useState('')
-  const [area, setArea] = useState('') // a station picked in "Where to look"
-  const setSel = (id: string) => { setSelRaw(id); if (id) setArea('') } // one thing in focus at a time
+  const [whereOpen, setWhereOpen] = useState(false) // "Where to look"
+  const [ride, setRide] = useState(true) // may the last mile to a station be a Grab or a lift?
+  const [spot, setSpot] = useState<Spot | null>(null) // the place picked there
+  const setSel = (id: string) => { setSelRaw(id); if (id) setSpot(null) } // one thing in focus at a time
   const [hot, setHot] = useState('')
   const [pick, setPick] = useState('')
   const [allStations, setAll] = useState(false)
@@ -162,15 +165,19 @@ export default function MapPage() {
   const strip = groups.flatMap(([, rs]) => rs).filter((r) => r.here)
 
   const cur = info.find((r) => r.p.id === sel)
-  const areaStn = st.stations.find((x) => x.id === area)
-  const pickArea = (id: string) => { setArea(id); if (id) { setSel(''); if (phone) setSnap('peek') } } // on a phone, get the sheet out of the way so the station can be seen
+  // worked out only while the panel is open: about a tenth of a second, but no reason to do it every time the map is shown
+  const plan = useMemo(() => whereOpen ? planAreas({ stations: st.stations, workplaces: st.workplaces, tenants: st.tenants, settings: st.settings }, { ride }) : null, [whereOpen, ride, st.stations, st.workplaces, st.tenants, st.settings])
+  const heat = useMemo(() => (plan ? heatUrl(plan) : null), [plan])
+  const spotStations = useMemo(() => [...new Map((spot?.reach ?? []).flatMap((r) => [r.via.station, r.via.exit]).filter((x): x is Station => !!x).map((x) => [x.id, x])).values()], [spot])
+  const pickSpot = (x: Spot | null) => { setSpot(x); if (x) { setSelRaw(''); if (phone) setSnap('peek') } } // on a phone, get the sheet out of the way so the place can be seen
+  const changeRide = (b: boolean) => { setRide(b); setSpot(null) }
   // set on the element directly: React owns this div's className, and the one-off 'intro' class is removed by hand (see above)
   useEffect(() => { introEl.current?.classList.toggle('has-sel', !!cur?.here) }, [cur?.here])
   const points: [number, number][] = [...info.filter((r) => r.here).map((r) => [r.p.lat!, r.p.lng!] as [number, number]), ...wps.map((w) => [w.lat!, w.lng!] as [number, number])]
   const shownStations = allStations ? st.stations
     : cur ? cur.near.map((x) => x.s).concat(st.stations.filter((s) => cur.here && haversine([cur.p.lat!, cur.p.lng!], [s.lat, s.lng]) < 1500))
       : st.stations.filter((s) => info.some((r) => r.here && haversine([r.p.lat!, r.p.lng!], [s.lat, s.lng]) < 1200))
-  const uniq = [...new Map(shownStations.concat(areaStn ? [areaStn] : []).map((s) => [s.id, s])).values()]
+  const uniq = [...new Map(shownStations.concat(spotStations).map((s) => [s.id, s])).values()]
 
   // What covers the map on a phone: chips at the top; sheet (plus the card strip while the sheet is collapsed) at the bottom.
   const stripShown = phone && snap === 'peek' && strip.length > 0
@@ -310,7 +317,7 @@ export default function MapPage() {
         <span className="ml-auto text-xs text-ink/45">{shown.length} of {info.length}</span>
       </div>
     </div>
-    <WhereToLook focus={area} onFocus={pickArea} />
+    <WhereToLook plan={plan} open={whereOpen} onOpen={setWhereOpen} ride={ride} onRide={changeRide} spot={spot} onSpot={pickSpot} stations={st.stations} properties={st.properties} settings={st.settings} />
     {!!missingW.length && (
       <div className="rise space-y-2 rounded-2xl bg-amber-50 p-3 text-sm text-amber-900">
         <b>{missingW.map((w) => w.name).join(', ')}</b> {missingW.length > 1 ? "don't" : "doesn't"} have a location yet.
@@ -340,14 +347,15 @@ export default function MapPage() {
           <div ref={introEl} className="intro mx-mapbox h-[58dvh] min-h-[300px] overflow-hidden rounded-3xl shadow-lg ring-1 ring-black/5 lg:h-[calc(100dvh-9.5rem)]" style={{ cursor: pick ? 'crosshair' : undefined }}>
             <MapContainer ref={map} center={[3.12, 101.66]} zoom={12} minZoom={10} maxZoom={17} maxBounds={KLANG_VALLEY} maxBoundsViscosity={0.9} className="h-full w-full">
               <TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> contributors' keepBuffer={4} maxZoom={17} url={sync === 'local' ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' : '/tiles/{z}/{x}/{y}.png'} />
-              <View points={points} focus={cur?.here ? [cur.p.lat!, cur.p.lng!] : areaStn ? [areaStn.lat, areaStn.lng] : undefined} coverRef={coverRef} autoRef={autoRef} onUserMove={() => !desk && setMoved(true)} />
+              <View points={points} focus={cur?.here ? [cur.p.lat!, cur.p.lng!] : spot ? [spot.lat, spot.lng] : undefined} coverRef={coverRef} autoRef={autoRef} onUserMove={() => !desk && setMoved(true)} />
               {pick && <Picker on={place} />}
               {cur?.here && cur.near.map(({ s }) => { const l = line('s' + s.id); return l ? <Drawn key={sig + 's' + s.id} positions={l} color={KINDS[s.kind]} weight={4} opacity={0.85} /> : <Polyline key={'f' + s.id} positions={[[cur.p.lat!, cur.p.lng!], [s.lat, s.lng]]} pathOptions={{ color: KINDS[s.kind], weight: 2, opacity: 0.4, dashArray: '3 6' }} /> })}
               {cur?.here && wps.map((w) => { const l = line('w' + w.id); return l ? <Drawn key={sig + 'w' + w.id} positions={l} color={w.color} weight={5} opacity={0.85} /> : <Polyline key={'f' + w.id} positions={[[cur.p.lat!, cur.p.lng!], [w.lat!, w.lng!]]} pathOptions={{ color: w.color, weight: 3, opacity: 0.4, dashArray: '6 8' }} /> })}
               {cur?.here && wps.map((w) => { const l = line('b' + w.id); return l ? <Drawn key={sig + 'b' + w.id} positions={l} color={w.color} weight={3} opacity={0.6} /> : null })}
-              {(allStations ? [] : uniq).map((s) => <Marker key={s.id + (s.id === area ? '*' : '')} position={[s.lat, s.lng]} icon={stationIcon(s)} zIndexOffset={500}><Tooltip permanent={!!cur || s.id === area} direction="right" offset={[s.kinds && s.kinds.length > 1 ? 40 : 22, 0]}>{s.name}</Tooltip><Popup><b>{s.name}</b><br />{(s.kinds ?? [s.kind]).join(' + ')}{s.lines?.length ? ' · ' + s.lines.join(', ') : ''}</Popup></Marker>)}
-              {areaStn && <Circle center={[areaStn.lat, areaStn.lng]} radius={NEAR_M} interactive={false} pathOptions={{ color: '#4148bc', weight: 2, dashArray: '6 6', fillOpacity: 0.07 }} />}
-              {areaStn && allStations && <Marker position={[areaStn.lat, areaStn.lng]} icon={stationIcon(areaStn)} zIndexOffset={500}><Tooltip permanent direction="right" offset={[areaStn.kinds && areaStn.kinds.length > 1 ? 40 : 22, 0]}>{areaStn.name}</Tooltip></Marker>}
+              {(allStations ? [] : uniq).map((s) => <Marker key={s.id + (spotStations.includes(s) ? '*' : '')} position={[s.lat, s.lng]} icon={stationIcon(s)} zIndexOffset={500}><Tooltip permanent={!!cur || spotStations.some((x) => x.id === s.id)} direction="right" offset={[s.kinds && s.kinds.length > 1 ? 40 : 22, 0]}>{s.name}</Tooltip><Popup><b>{s.name}</b><br />{(s.kinds ?? [s.kind]).join(' + ')}{s.lines?.length ? ' · ' + s.lines.join(', ') : ''}</Popup></Marker>)}
+              {plan && heat && <ImageOverlay url={heat} bounds={[[plan.grid.south, plan.grid.west], [plan.grid.north, plan.grid.east]]} opacity={0.7} interactive={false} />}
+              {spot && <><Circle center={[spot.lat, spot.lng]} radius={NEAR_M} interactive={false} pathOptions={{ color: '#4148bc', weight: 2, dashArray: '6 6', fillOpacity: 0.05 }} /><CircleMarker center={[spot.lat, spot.lng]} radius={5} interactive={false} pathOptions={{ color: '#fff', weight: 2, fillColor: '#4148bc', fillOpacity: 1 }} /></>}
+              {allStations && spotStations.map((x) => <Marker key={'sp' + x.id} position={[x.lat, x.lng]} icon={stationIcon(x)} zIndexOffset={500}><Tooltip permanent direction="right" offset={[x.kinds && x.kinds.length > 1 ? 40 : 22, 0]}>{x.name}</Tooltip></Marker>)}
               {allStations && <MarkerClusterGroup chunkedLoading disableClusteringAtZoom={15}>{st.stations.map((s) => <Marker key={s.id} position={[s.lat, s.lng]} icon={stationIcon(s)}><Popup><b>{s.name}</b><br />{(s.kinds ?? [s.kind]).join(' + ')}</Popup></Marker>)}</MarkerClusterGroup>}
               {wps.map((w) => (
                 <Marker key={w.id} draggable={!phone} position={[w.lat!, w.lng!]} icon={workIcon(w.color)} zIndexOffset={800} eventHandlers={{ dragend: (e) => { const { lat, lng } = (e.target as L.Marker).getLatLng(); place2('w', w.id, lat, lng) } }}>
