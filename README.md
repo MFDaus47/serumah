@@ -33,6 +33,8 @@ By default drive times assume empty roads. If you set `TOMTOM_KEY` in `.env` (a 
 
 TomTom's terms forbid storing or caching its results, so these times are never written to the CSV files, the server or browser storage. They are fetched again on each visit (2 requests per trip), which TomTom's free plan covers many times over. Without a key, nothing changes.
 
+**Best areas by car.** With the same key, the Best areas layer on the Map has a Train | Car switch. Car asks TomTom's Reachable Range API how far you can drive from each workplace in 15, 30, 45 and 60 minutes, leaving at `TRAFFIC_LEAVE` (default 18:00) on a typical weekday, and colours where every counted workplace is within reach. That is 4 requests per workplace each time you open the Map and choose Car (not on Train, and not again when you switch back). Like the times above, nothing is stored. Times are the nearest 15-minute step, not exact minutes.
+
 ## Around here (the neighbourhood)
 
 At the bottom of a listing's details, a closed "Around here" section summarises what is near it. Open it to see the nearest named food places, groceries, gyms, laundromats and mosques or suraus, with straight-line distances (not walking distances) and how many are within 500 m. The places come from OpenStreetMap (© OpenStreetMap contributors, ODbL), saved once in `src/data/neighbourhood.json` (about 470 KB, loaded only when you open a listing's details). Only places someone has mapped appear, so a short list can mean "not mapped yet", especially for gyms.

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createApp, gate } from './index.mjs'
-import { nextTypicalDay, peakTimes } from './traffic.mjs'
+import { nextTypicalDay, peakTimes, reachRanges } from './traffic.mjs'
 import { fromCsv, parseCsv, toCsv } from './csv.mjs'
 import { TABLES } from './db.mjs'
 
@@ -180,6 +180,35 @@ describe('rush-hour drive times (TomTom)', () => {
     const on = await mk({ tomtomKey: 'SECRET-KEY', trafficFetch: async () => summary(30, 20) })
     const r1 = await post(on); expect(r1.status).toBe(200); expect((await r1.json()).toWork).toBe(30); on.close()
     expect(readdirSync(dir)).toEqual([]) // TomTom's terms forbid storing results
+    const bad = await mk({ tomtomKey: 'SECRET-KEY', trafficFetch: async () => new Response('{}', { status: 403 }) })
+    const rb = await post(bad); const txt = await rb.text(); expect(txt).not.toContain('SECRET-KEY'); expect(JSON.parse(txt).code).toBe('refused'); bad.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+})
+
+describe('how far you can drive (TomTom reachable range)', () => {
+  const range = (pts) => new Response(JSON.stringify({ reachableRange: { center: { latitude: 3.1, longitude: 101.6 }, boundary: pts.map(([latitude, longitude]) => ({ latitude, longitude })) } }))
+  it('asks once per time budget, leaving at 6 pm on a typical day, and returns each outline as [lat, lng] pairs', async () => {
+    const urls = [], fetchImpl = async (u) => { urls.push(new URL(u)); return range([[3.1, 101.5], [3.2, 101.6], [3.0, 101.7]]) }
+    const r = await reachRanges({ key: 'k', from: { lat: 3.1, lng: 101.6 }, minutes: [15, 30], fetchImpl, now: new Date('2026-12-11T10:00:00Z') })
+    expect(r.map((x) => x.minutes)).toEqual([15, 30])
+    expect(r[0].ring).toEqual([[3.1, 101.5], [3.2, 101.6], [3.0, 101.7]])
+    expect(urls.map((u) => u.searchParams.get('timeBudgetInSec')).sort()).toEqual(['1800', '900'])
+    expect(urls[0].pathname).toBe('/routing/1/calculateReachableRange/3.1,101.6/json')
+    expect(urls[0].searchParams.get('departAt')).toBe(`${nextTypicalDay(new Date('2026-12-11T10:00:00Z'))}T18:00:00+08:00`)
+    expect(urls[0].searchParams.get('travelMode')).toBe('car')
+  })
+  it('stays off without a key, refuses odd budgets, never leaks the key and keeps nothing on disk', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rf-reach-'))
+    const mk = (extra) => { const a = createApp({ dataDir: dir, ...extra }); return new Promise((r) => a.listen(0, '127.0.0.1', () => r(a))) }
+    const post = (a, o = {}) => fetch(`http://127.0.0.1:${a.address().port}/api/reach`, { method: 'POST', body: JSON.stringify({ from: { lat: 3.1, lng: 101.6 }, minutes: [15, 30], ...o }) })
+    const off = await mk({}); expect((await (await post(off)).json()).off).toBe(true); off.close()
+    const on = await mk({ tomtomKey: 'SECRET-KEY', trafficFetch: async () => range([[3.1, 101.5], [3.2, 101.6], [3.0, 101.7]]) })
+    const r1 = await post(on); expect(r1.status).toBe(200); expect((await r1.json()).ranges).toHaveLength(2)
+    expect((await post(on, { minutes: [1] })).status).toBe(400)
+    expect((await post(on, { minutes: Array.from({ length: 9 }, (_, i) => 10 + i) })).status).toBe(400)
+    expect((await post(on, { from: { lat: 999, lng: 0 } })).status).toBe(400)
+    on.close(); expect(readdirSync(dir)).toEqual([])
     const bad = await mk({ tomtomKey: 'SECRET-KEY', trafficFetch: async () => new Response('{}', { status: 403 }) })
     const rb = await post(bad); const txt = await rb.text(); expect(txt).not.toContain('SECRET-KEY'); expect(JSON.parse(txt).code).toBe('refused'); bad.close()
     rmSync(dir, { recursive: true, force: true })
