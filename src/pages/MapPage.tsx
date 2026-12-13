@@ -21,6 +21,7 @@ import { downloadReport } from '../lib/report'
 import { getRush, range, typicalMin, useRush } from '../lib/rush'
 import { FilterChips } from '../map/FilterChips'
 import { StartList } from '../map/StartList'
+import { STAGE, rejectedLast } from '../lib/progress'
 import { BestCard, BestKey } from '../map/BestAreas'
 import { NEAR_M, planAreas, type Spot } from '../lib/areas'
 import { heatUrl } from '../map/heat'
@@ -158,10 +159,12 @@ export default function MapPage() {
   const shown = info.filter((r) => matches(r.p, f))
   const groups = useMemo(() => {
     const by = (g: (r: (typeof info)[0]) => number | undefined) => (x: (typeof info)[0], y: (typeof info)[0]) => (g(x) ?? 1e9) - (g(y) ?? 1e9)
-    if (sort !== 'near') return [['', [...shown].sort(by(sort === 'cheap' ? (r) => r.per : sort === 'longest' ? (r) => r.longest : (r) => r.gap))] as const]
+    const out = (rs: typeof info) => rejectedLast(rs, (r) => r.p.status === 'Rejected') // rejected places sink to the end of their list
+    if (sort !== 'near') return [['', out([...shown].sort(by(sort === 'cheap' ? (r) => r.per : sort === 'longest' ? (r) => r.longest : (r) => r.gap)))] as const]
     const m = new Map<string, typeof info>()
-    for (const r of shown) { const a = !r.here ? 'Location not set yet' : r.p.area || 'No area'; m.set(a, [...(m.get(a) ?? []), r]) }
-    return [...m.entries()].map(([a, rs]) => [a, rs.sort((x, y) => x.total - y.total)] as const).sort(([a], [b]) => (a.startsWith('Location') ? 1 : b.startsWith('Location') ? -1 : a.localeCompare(b)))
+    for (const r of shown) { const a = r.p.status === 'Rejected' ? 'Rejected' : !r.here ? 'Location not set yet' : r.p.area || 'No area'; m.set(a, [...(m.get(a) ?? []), r]) }
+    const last = (a: string) => (a === 'Rejected' ? 2 : a.startsWith('Location') ? 1 : 0) // rejected places form the last group
+    return [...m.entries()].map(([a, rs]) => [a, rs.sort((x, y) => x.total - y.total)] as const).sort(([a], [b]) => last(a) - last(b) || a.localeCompare(b))
   }, [shown, sort])
   // the card strip follows the list's order, so swiping and scrolling the list walk through listings the same way
   const strip = groups.flatMap(([, rs]) => rs).filter((r) => r.here)
@@ -267,7 +270,7 @@ export default function MapPage() {
       className={`rise group cursor-pointer rounded-2xl bg-white p-4 transition duration-200 ${sel === p.id ? 'scale-[1.015] shadow-lg ring-2 ring-signal' : hot === p.id ? '-translate-y-0.5 shadow-md ring-1 ring-signal/30' : 'shadow-sm'} ${p.status === 'Rejected' ? 'opacity-55' : ''}`}>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0"><b className="block leading-tight">{p.demo && <span className="mr-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800">DEMO</span>}{p.name}</b>
-          <span className="text-xs text-ink/50">{p.status !== 'Considering' && <>{p.status} · </>}{rm0(p.rent)}/mo{p.arrangement === 'room' ? ' · room' : ''}{p.bedrooms ? ` · ${p.bedrooms} bed` : ''}</span></div>
+          <span className="text-xs text-ink/50">{p.status !== 'Considering' && <>{STAGE[p.status]} · </>}{rm0(p.rent)}/mo{p.arrangement === 'room' ? ' · room' : ''}{p.bedrooms ? ` · ${p.bedrooms} bed` : ''}</span></div>
         <div className="flex shrink-0 items-center gap-2">
           <div className="text-right leading-none"><div className="text-lg font-semibold tabular-nums">{rm0(per)}</div><div className="text-[10px] text-ink/45">per person</div></div>
           <button className={`star ${p.favourite ? 'on' : ''}`} aria-label={p.favourite ? 'Remove star' : 'Star this listing'} onClick={(e) => { e.stopPropagation(); star(p.id) }}>{p.favourite ? '★' : '☆'}</button>

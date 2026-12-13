@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { seed } from './seed'
-import { TRACK, compareSet, comparePicks, stage, startSteps } from './progress'
+import { TRACK, compareSet, comparePicks, rejectedLast, stage, startSteps } from './progress'
+
+describe('rejectedLast', () => {
+  it('moves rejected places to the end and keeps every other order as it was', () => {
+    const rows = [{ id: 'a', status: 'Rejected' }, { id: 'b', status: 'Viewed' }, { id: 'c', status: 'Rejected' }, { id: 'd', status: 'Considering' }]
+    expect(rejectedLast(rows, (r) => r.status === 'Rejected').map((r) => r.id)).toEqual(['b', 'd', 'a', 'c'])
+    expect(rows[0].id).toBe('a') // the input is not changed
+  })
+})
 
 describe('stage', () => {
   it('moves a listing along the track and keeps the contacted and viewed ticks in step', () => {
