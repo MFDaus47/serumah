@@ -6,7 +6,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { TABLES, csvOf, readDb, readRev, writeDb } from './db.mjs'
 import { checkListingUrl, limiter, memo, previewListing } from './preview.mjs'
-import { peakTimes } from './traffic.mjs'
+import { peakTimes, reachRanges } from './traffic.mjs'
 import { renderShare } from './share.mjs'
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain' }
@@ -130,6 +130,7 @@ export function createApp({ dataDir, accessCode = '', distDir, trustProxy = fals
     if (url.pathname === '/api/rev' && req.method === 'GET') return json(res, 200, { rev: readRev(dataDir) }) // polled often, so keep it cheap
     if (url.pathname === '/api/preview' && req.method === 'POST') return previewRoute(req, res)
     if (url.pathname === '/api/traffic' && req.method === 'POST') return trafficRoute(req, res)
+    if (url.pathname === '/api/reach' && req.method === 'POST') return reachRoute(req, res)
     if (url.pathname === '/api/share') return shareApi(req, res)
     return heavy(() => data(req, res, url))
   }
@@ -143,6 +144,17 @@ export function createApp({ dataDir, accessCode = '', distDir, trustProxy = fals
     const ok = (p) => p && Number.isFinite(p.lat) && Number.isFinite(p.lng) && Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180
     if (!ok(b.from) || !ok(b.to)) return json(res, 400, { error: 'Send from and to' })
     try { json(res, 200, await peakTimes({ key: tomtomKey, from: b.from, to: b.to, fetchImpl: trafficFetch, ...trafficTimes })) }
+    catch (e) { json(res, 503, e.status === 401 || e.status === 403 ? { error: 'TomTom refused the key. Check TOMTOM_KEY in .env.', code: 'refused' } : { error: 'TomTom did not answer. It will be tried again later.', code: 'busy' }) }
+  }
+
+  // How far you can drive from a workplace in 15, 30... minutes at the evening rush (one TomTom request per budget). Kept nowhere, like the times above.
+  async function reachRoute(req, res) {
+    if (!tomtomKey) return json(res, 200, { off: true })
+    let b; try { b = JSON.parse(await readBody(req, 2048)) } catch { return json(res, 400, { error: 'Send from and minutes' }) }
+    const p = b.from, mins = b.minutes
+    if (!p || !Number.isFinite(p.lat) || !Number.isFinite(p.lng) || Math.abs(p.lat) > 90 || Math.abs(p.lng) > 180) return json(res, 400, { error: 'Send from and minutes' })
+    if (!Array.isArray(mins) || !mins.length || mins.length > 6 || !mins.every((m) => Number.isInteger(m) && m >= 5 && m <= 90)) return json(res, 400, { error: 'Send from and minutes' })
+    try { json(res, 200, { ranges: await reachRanges({ key: tomtomKey, from: p, minutes: mins, leave: trafficTimes.leave, fetchImpl: trafficFetch }) }) }
     catch (e) { json(res, 503, e.status === 401 || e.status === 403 ? { error: 'TomTom refused the key. Check TOMTOM_KEY in .env.', code: 'refused' } : { error: 'TomTom did not answer. It will be tried again later.', code: 'busy' }) }
   }
 

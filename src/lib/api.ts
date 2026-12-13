@@ -1,5 +1,6 @@
 import type { Furnishing, Saved } from '../types'
 import type { Rush } from './rush'
+import type { Range } from './carareas'
 
 const KEY = 'rentfriend-code'
 export const getCode = () => localStorage.getItem(KEY) ?? ''
@@ -64,6 +65,14 @@ export const api = {
     if (r.status === 503) throw Object.assign(new TrafficOff(j.error), { code: j.code as string })
     if (!r.ok) throw new Error(j.error ?? 'Could not get rush-hour times')
     return j
+  },
+  /** How far you can drive from a point in each of `minutes`, leaving work at the evening rush (TomTom, through the server). */
+  async reach(from: { lat: number; lng: number }, minutes: number[]): Promise<Range[]> {
+    const r = await call('/reach', { method: 'POST', body: JSON.stringify({ from, minutes }) }), j = await body(r)
+    if (j.off) throw Object.assign(new TrafficOff('Car times need a TomTom key on the server'), { code: 'off' })
+    if (r.status === 503) throw Object.assign(new TrafficOff(j.error), { code: j.code as string })
+    if (!r.ok) throw new Error(j.error ?? 'Could not get drive ranges')
+    return j.ranges
   },
   /** Share links: listing id -> secret address. The address opens a read-only page for anyone, no code needed. */
   async shares(): Promise<Record<string, string>> { const r = await call('/share'); if (!r.ok) throw new Error('Could not load share links'); return body(r) },

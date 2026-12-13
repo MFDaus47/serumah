@@ -28,7 +28,7 @@ const M_LAT = 111_320
 
 export type Mode = 'walk' | 'ride'
 export interface Leg { mode: Mode; min: number }
-export interface Via { station?: Station; first?: Leg; train: number; exit?: Station; last?: Leg; walkAll?: number } // station: where the train is boarded; exit: where it is left
+export interface Via { car?: boolean; station?: Station; first?: Leg; train: number; exit?: Station; last?: Leg; walkAll?: number } // station: where the train is boarded; exit: where it is left
 export interface Reach { w: Workplace; min: number; via: Via }
 export interface Spot { lat: number; lng: number; reach: Reach[]; mean: number; longest: number; score: number }
 export interface Plan {
@@ -115,12 +115,17 @@ export function planAreas({ stations, workplaces, tenants, settings }: In, tt: T
   if (!grid || !used.length || !timed.length) return { spots: [], best: 0, grid: none, used, left, weights, at }
 
   const pad = 0.03
-  const south = Math.min(...timed.map((s) => s.lat)) - pad, north = Math.max(...timed.map((s) => s.lat)) + pad
-  const west = Math.min(...timed.map((s) => s.lng)) - pad, east = Math.max(...timed.map((s) => s.lng)) + pad
+  const b = { south: Math.min(...timed.map((s) => s.lat)) - pad, north: Math.max(...timed.map((s) => s.lat)) + pad, west: Math.min(...timed.map((s) => s.lng)) - pad, east: Math.max(...timed.map((s) => s.lng)) + pad }
+  return { ...scoreGrid(at, b), used, left, weights, at }
+}
+
+type Bounds = { south: number; west: number; north: number; east: number }
+/** Scores every cell of a 500 m grid over `b` with `at`, and picks up to 12 well-spread best spots. Shared by the train and car plans. */
+export function scoreGrid(at: Plan['at'], { south, west, north, east }: Bounds): Pick<Plan, 'spots' | 'best' | 'grid'> {
   const dLat = CELL / M_LAT, dLng = CELL / (M_LAT * Math.cos(((south + north) / 2) * Math.PI / 180))
   const rows = Math.ceil((north - south) / dLat), cols = Math.ceil((east - west) / dLng)
   const spots: Spot[] = []
-  const cells: (number | undefined)[] = new Array(rows * cols)
+  const cells: (number | undefined)[] = new Array(Math.max(0, rows * cols))
   for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
     const sp = at(south + (r + 0.5) * dLat, west + (c + 0.5) * dLng)
     if (!sp) continue
@@ -131,7 +136,7 @@ export function planAreas({ stations, workplaces, tenants, settings }: In, tt: T
   const best = spots[0]?.score ?? 0
   const picked: Spot[] = []
   for (const s of spots) { if (picked.every((p) => near(p.lat, p.lng, s.lat, s.lng) >= SPOT_GAP)) picked.push(s); if (picked.length >= 12) break }
-  return { spots: picked, best, grid: { south, west, north, east, cols, rows, cells }, used, left, weights, at }
+  return { spots: picked, best, grid: { south, west, north, east, cols, rows, cells } }
 }
 
 /** Saved listings (not rejected) within NEAR_M of a point. */

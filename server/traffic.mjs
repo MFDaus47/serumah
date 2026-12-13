@@ -26,3 +26,18 @@ export async function peakTimes({ key, from, to, arrive = '08:00', leave = '18:0
   const [a, b] = await Promise.all([leg(key, from, to, { arriveAt: at(arrive) }, fetchImpl), leg(key, to, from, { departAt: at(leave) }, fetchImpl)])
   return { toWork: a.typical, free: a.free, home: b.typical, homeFree: b.free, arrive, leave, day }
 }
+
+const RANGE = 'https://api.tomtom.com/routing/1/calculateReachableRange/'
+
+/** Where you can drive from `from` in each of `minutes`, leaving at `leave` on a typical weekday: one outline per budget, as [lat, lng] pairs. */
+export async function reachRanges({ key, from, minutes, leave = '18:00', fetchImpl = fetch, now }) {
+  const departAt = `${nextTypicalDay(now)}T${leave}:00+08:00`
+  return Promise.all(minutes.map(async (m) => {
+    const q = new URLSearchParams({ key, travelMode: 'car', routeType: 'fastest', traffic: 'true', departAt, timeBudgetInSec: String(m * 60) })
+    const r = await fetchImpl(`${RANGE}${from.lat},${from.lng}/json?${q}`, { signal: AbortSignal.timeout(15_000) })
+    if (!r.ok) throw Object.assign(new Error('TomTom answered ' + r.status), { status: r.status }) // never include the URL: it holds the key
+    const b = (await r.json()).reachableRange?.boundary
+    if (!b?.length) throw new Error('TomTom found no range')
+    return { minutes: m, ring: b.map((p) => [p.latitude, p.longitude]) }
+  }))
+}
