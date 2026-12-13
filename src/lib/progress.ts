@@ -4,11 +4,17 @@ import type { AppState, Property, PropStatus } from '../types'
 /** The steps a listing goes through, in order. Rejected sits outside the track. */
 export const TRACK: PropStatus[] = ['Considering', 'Contacted', 'Viewed', 'Shortlisted', 'Selected']
 
+/** What each status is called on screen. */
+export const STAGE: Record<PropStatus, string> = { Considering: 'Considering', Contacted: 'Contacted', Viewed: 'Viewed', Shortlisted: 'Shortlisted', Selected: 'Chosen', Rejected: 'Rejected' }
+
 /** The change for moving a listing to a status. The older contacted and viewed ticks follow the track; rejecting keeps them. */
 export function stage(s: PropStatus): Partial<Property> {
   const i = TRACK.indexOf(s)
   return i < 0 ? { status: s } : { status: s, contacted: i >= 1, viewed: i >= 2 }
 }
+
+/** Rejected places drop to the end of a list; everything else keeps its order (the sort is stable). */
+export const rejectedLast = <T,>(xs: T[], isRejected: (x: T) => boolean): T[] => [...xs].sort((a, b) => +isRejected(a) - +isRejected(b))
 
 /** The getting-started checklist shown on the Map until every step is done. */
 export const startSteps = (st: Pick<AppState, 'workplaces' | 'tenants' | 'properties' | 'settings'>) => [

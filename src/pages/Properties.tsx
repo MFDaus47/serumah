@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useApp, uid } from '../store'
-import { PROP_STATUSES, type Commutes, type Property, type Furnishing, type PropStatus, type Workplace } from '../types'
+import { type Commutes, type Property, type Furnishing, type Workplace } from '../types'
 import { Badge, Check, confetti, CoordPaste, Count, Empty, Field, Menu, Modal, Num, Title, useBusy } from '../ui'
 import { ckey, costOf, driveTone, headcount, liveWorkplaces, metres, nearestStations, rm0, safeUrl } from '../lib/calc'
 import { getRush, range, typicalMin, useRush } from '../lib/rush'
 import { planAreas, type Plan } from '../lib/areas'
-import { TRACK, compareSet, comparePicks, stage } from '../lib/progress'
+import { STAGE, TRACK, compareSet, comparePicks, rejectedLast, stage } from '../lib/progress'
 import { around, useSnapshot } from '../lib/neighbourhood'
 import { geocode, reverseArea } from '../lib/geo'
 import { LinkPrefill } from '../LinkPrefill'
@@ -29,7 +29,6 @@ function shrink(file: File): Promise<string> {
     img.onerror = () => rej(new Error('Not an image')); img.src = url
   })
 }
-const STAGE: Record<PropStatus, string> = { Considering: 'Considering', Contacted: 'Contacted', Viewed: 'Viewed', Shortlisted: 'Shortlisted', Selected: 'Chosen', Rejected: 'Rejected' }
 /** Colour for a door-to-door trip: green = easy, amber = fine, red = long. */
 const tripTone = (m: number) => (m <= 30 ? '#22a06b' : m <= 50 ? '#e5a10f' : '#e5484d')
 
@@ -138,7 +137,8 @@ export default function Properties() {
     toast(isNew ? 'Listing added' : 'Saved')
   }
   const remove = (p: Property) => { set((s) => ({ properties: s.properties.filter((x) => x.id !== p.id) })); toast(`Deleted ${p.name}`, { undo: true }) }
-  const list = st.properties.filter((p) => (!stat || p.status === stat || (stat === '★' && p.favourite)) && (p.name + p.area + p.address).toLowerCase().includes(q.toLowerCase()))
+  const list = rejectedLast(st.properties.filter((p) => (!stat || p.status === stat || (stat === '★' && p.favourite)) && (p.name + p.area + p.address).toLowerCase().includes(q.toLowerCase())), (p) => p.status === 'Rejected')
+  const reject = (p: Property) => { upd(p.id, stage('Rejected')); toast(`Rejected ${p.name}. It moves to the end of the list.`, { undo: true }) }
   const [cmp, setCmp] = useState<string[] | null>(null)
   const [way, setWayRaw] = useState<Way>(() => (localStorage.getItem('serumah-way') === 'train' ? 'train' : 'car')) // car by default: it matches the Map
   const setWay = (w: Way) => { setWayRaw(w); localStorage.setItem('serumah-way', w) }
@@ -163,7 +163,7 @@ export default function Properties() {
       <Title sub={`${st.properties.length} saved. Prices per person are split ${n} ways.`} right={<>
         {st.properties.filter((p) => p.status !== 'Rejected').length > 1 && <button className="btn" onClick={() => setCmp(comparePicks(st.properties))}>Compare</button>}
         <button className="btn btn-primary" onClick={() => { setEdit(blank()); setMsg('') }}>+ Add listing</button></>}>Listings</Title>
-      {demoCount > 0 && <div className="note mb-4">{demoCount} sample listings show how things work.<button className="btn btn-quiet" onClick={() => { set((s) => ({ properties: s.properties.filter((p) => !p.demo) })); toast(`Removed ${demoCount} sample listings`, { undo: true }) }}>Remove samples</button></div>}
+      {demoCount > 0 && <div className="note mb-4">{demoCount === 1 ? '1 sample listing shows' : `${demoCount} sample listings show`} how things work.<button className="btn btn-quiet" onClick={() => { set((s) => ({ properties: s.properties.filter((p) => !p.demo) })); toast(`Removed ${demoCount === 1 ? '1 sample listing' : `${demoCount} sample listings`}`, { undo: true }) }}>Remove samples</button></div>}
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <input className="inp min-w-0 flex-1 sm:max-w-xs" type="search" enterKeyHint="search" aria-label="Search listings" placeholder="Search by name or area" value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="hscroll" role="group" aria-label="Show">{[['', 'All'], ['★', 'Starred'], ...[...TRACK, 'Rejected' as const].map((s) => [s, STAGE[s]])].map(([v, l]) => <button key={v} className="chip" aria-pressed={stat === v} onClick={() => setStat(v)}>{l}</button>)}</div>
@@ -196,7 +196,7 @@ export default function Properties() {
                 <Menu label={`More for ${p.name}`} className="ml-auto">
                   <button onClick={() => report(p)}>Download a report</button>
                   {sync !== 'local' && (shared[p.id] ? <><button onClick={() => copy(shared[p.id], 'Link copied.')}>Copy share link</button><button onClick={() => unshare(p)}>Stop sharing</button></> : <button onClick={() => share(p)}>Share a read-only link</button>)}
-                  {!rej && <button onClick={() => upd(p.id, stage('Rejected'))}>Reject</button>}
+                  {!rej && <button onClick={() => reject(p)}>Reject</button>}
                   <hr /><button className="text-red-600" onClick={() => remove(p)}>Delete</button>
                 </Menu>
               </div>
@@ -239,7 +239,7 @@ export default function Properties() {
             <Field label="Facilities (comma separated)" className="sm:col-span-2"><input className="inp" value={edit.facilities.join(', ')} onChange={(e) => setEdit({ ...edit, facilities: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) })} /></Field>
             <Section>Listing</Section>
             <Field label="Platform"><input className="inp" placeholder="PropertyGuru, Mudah…" value={edit.platform} onChange={(e) => setEdit({ ...edit, platform: e.target.value })} /></Field>
-            <Field label="Status"><select className="inp" value={edit.status} onChange={(e) => setEdit({ ...edit, status: e.target.value as Property['status'] })}>{PROP_STATUSES.map((s) => <option key={s}>{s}</option>)}</select></Field>
+            <Field label="Status"><select className="inp" value={edit.status} onChange={(e) => setEdit({ ...edit, ...stage(e.target.value as Property['status']) })}>{[...TRACK, 'Rejected' as const].map((s) => <option key={s} value={s}>{STAGE[s]}</option>)}</select></Field>
             <Field label="Private notes" className="sm:col-span-3"><textarea className="inp" rows={3} value={edit.notes} onChange={(e) => setEdit({ ...edit, notes: e.target.value })} /></Field>
             <div className="sm:col-span-3"><span className="lbl">Photos (resized and saved with the listing) or paste an image link</span>
               <div className="flex flex-wrap gap-2">{edit.photos.map((ph, i) => <div key={i} className="pop relative"><img src={ph} alt={`Photo ${i + 1}`} loading="lazy" decoding="async" className="h-20 rounded-xl" /><button className="tap absolute -right-1 -top-1 grid place-items-center rounded-full bg-white/95 px-2 text-xs shadow" aria-label={`Remove photo ${i + 1}`} onClick={() => setEdit({ ...edit, photos: edit.photos.filter((_, j) => j !== i) })}>✕</button></div>)}</div>
