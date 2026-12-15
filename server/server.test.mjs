@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createApp, gate } from './index.mjs'
-import { nextTypicalDay, peakTimes, reachRanges } from './traffic.mjs'
+import { nextTypicalDay, paced, peakTimes, reachRanges } from './traffic.mjs'
 import { fromCsv, parseCsv, toCsv } from './csv.mjs'
 import { TABLES } from './db.mjs'
 
@@ -212,5 +212,30 @@ describe('how far you can drive (TomTom reachable range)', () => {
     const bad = await mk({ tomtomKey: 'SECRET-KEY', trafficFetch: async () => new Response('{}', { status: 403 }) })
     const rb = await post(bad); const txt = await rb.text(); expect(txt).not.toContain('SECRET-KEY'); expect(JSON.parse(txt).code).toBe('refused'); bad.close()
     rmSync(dir, { recursive: true, force: true })
+  })
+})
+
+describe('staying under TomTom\'s requests-per-second limit', () => {
+  it('starts calls at least one gap apart, however many are asked for at once', async () => {
+    const at = [], f = paced(async () => { at.push(Date.now()); return new Response('{}') }, 40)
+    await Promise.all(Array.from({ length: 5 }, () => f('u')))
+    expect(at).toHaveLength(5)
+    for (let i = 1; i < at.length; i++) expect(at[i] - at[i - 1]).toBeGreaterThanOrEqual(25)
+  })
+  it('retries a 429 once after Retry-After, then hands the 429 back', async () => {
+    let n = 0
+    const once = paced(async () => (++n === 1 ? new Response('{}', { status: 429, headers: { 'retry-after': '0' } }) : new Response('{}')), 0)
+    expect((await once('u')).status).toBe(200); expect(n).toBe(2)
+    n = 0
+    const always = paced(async () => { n++; return new Response('{}', { status: 429, headers: { 'retry-after': '0' } }) }, 0)
+    expect((await always('u')).status).toBe(429); expect(n).toBe(2)
+  })
+  it('says so when TomTom is rate limiting, instead of "did not answer"', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rf-rate-'))
+    const a = createApp({ dataDir: dir, tomtomKey: 'SECRET-KEY', tomtomGapMs: 0, trafficFetch: async () => new Response('{}', { status: 429, headers: { 'retry-after': '0' } }) })
+    await new Promise((r) => a.listen(0, '127.0.0.1', r))
+    const r = await fetch(`http://127.0.0.1:${a.address().port}/api/reach`, { method: 'POST', body: JSON.stringify({ from: { lat: 3.1, lng: 101.6 }, minutes: [15] }) })
+    const j = await r.json(); a.close(); rmSync(dir, { recursive: true, force: true })
+    expect(r.status).toBe(503); expect(j.code).toBe('busy'); expect(j.error).toMatch(/too many/i)
   })
 })
