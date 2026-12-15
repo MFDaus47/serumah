@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useApp, uid } from '../store'
 import type { Workplace } from '../types'
-import { Badge, Check, CoordPaste, Empty, Field, Modal, Num, Title, useBusy } from '../ui'
+import { Badge, Check, Empty, Field, Modal, Title, useBusy } from '../ui'
+import { PinBlock } from '../map/PinPicker'
 import { geocode } from '../lib/geo'
 import { liveWorkplaces } from '../lib/calc'
 
@@ -32,7 +33,7 @@ export default function Workplaces() {
             <div className="flex items-center justify-between pt-1"><b className="text-lg">{w.name}</b>{!w.active ? <Badge>inactive</Badge> : !live.has(w.id) && <Badge>nobody going</Badge>}</div>
             <div className="text-sm text-ink/50">{w.company}</div>
             <div className="mt-2 text-sm">{w.address}</div>
-            <div className="mt-2 text-xs">{w.lat != null ? <span className="text-ink/60">📍 {w.lat.toFixed(5)}, {w.lng!.toFixed(5)}</span> : /confirm/i.test(w.address) ? <Badge tone="amber">needs an exact address</Badge> : <Badge tone="amber"><span className="shimmer">locating…</span></Badge>} {w.geo === 'auto' && <Badge tone="amber">auto-located, check it</Badge>}</div>
+            <div className="mt-2 text-xs">{w.lat != null ? <span className="text-ink/60">📍 Pinned on the map</span> : /confirm/i.test(w.address) ? <Badge tone="amber">needs an exact address</Badge> : <Badge tone="amber"><span className="shimmer">locating…</span></Badge>} {w.geo === 'auto' && <Badge tone="amber">auto-located, check it</Badge>}</div>
             <div className="mt-2 text-sm text-ink/70">Housemates here: {st.tenants.filter((t) => t.workplaceId === w.id).map((t) => t.name + (st.settings.pool.includes(t.status) ? '' : ' (not in the group)')).join(', ') || '—'}</div>
             {w.active && !live.has(w.id) && <div className="mt-1 text-xs text-ink/50">Left off the map and routes until someone here is back in the group.</div>}
             <div className="mt-3 flex flex-wrap gap-2"><button className="btn" onClick={() => { setEdit(w); setMsg('') }}>Edit</button>
@@ -48,13 +49,11 @@ export default function Workplaces() {
             <Field label="Name"><input className="inp" autoFocus value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
             <Field label="Company"><input className="inp" value={edit.company} onChange={(e) => setEdit({ ...edit, company: e.target.value })} /></Field>
             <Field label="Address" className="sm:col-span-2"><input className="inp" autoComplete="off" value={edit.address} onChange={(e) => setEdit({ ...edit, address: e.target.value })} /></Field>
-            <CoordPaste className="sm:col-span-2" onSet={(lat, lng) => setEdit({ ...edit, lat, lng, geo: 'manual' })} />
-            <Field label="Latitude"><Num step={0.00001} value={edit.lat} onChange={(n) => setEdit({ ...edit, lat: n })} /></Field>
-            <Field label="Longitude"><Num step={0.00001} value={edit.lng} onChange={(n) => setEdit({ ...edit, lng: n })} /></Field>
             <div className="sm:col-span-2 text-sm">
-              <button className="btn" disabled={busy || !edit.address} onClick={() => run(async () => { const r = await geocode(edit.address); if (!r) setMsg('No match. Refine the address or click its spot on the Map page.'); else { setEdit({ ...edit, lat: r.lat, lng: r.lng, geo: 'auto' }); setMsg('Found: ' + r.label + '. Check it is the right building.') } })}>{busy ? 'Searching…' : 'Find coordinates (OpenStreetMap)'}</button>
+              <button className="btn" disabled={busy || !edit.address} onClick={() => run(async () => { const r = await geocode(edit.address); if (!r) setMsg('No match. Refine the address, or tap the map where it is.'); else { setEdit({ ...edit, lat: r.lat, lng: r.lng, geo: 'auto' }); setMsg('Found: ' + r.label + '. Drag the pin onto the right building if it is off.') } })}>{busy ? 'Searching…' : 'Find on map'}</button>
               <span className="ml-2 text-ink/55">{err || msg}</span>
             </div>
+            <PinBlock className="sm:col-span-2" lat={edit.lat} lng={edit.lng} color={edit.color} set={(p) => setEdit({ ...edit, ...p })} />
             <Field label="Working hours (optional)"><input className="inp" value={edit.hours} onChange={(e) => setEdit({ ...edit, hours: e.target.value })} /></Field>
             <Field label="Marker colour"><input type="color" className="h-11 w-full cursor-pointer rounded-xl" value={edit.color} onChange={(e) => setEdit({ ...edit, color: e.target.value })} /></Field>
             <Field label="Notes" className="sm:col-span-2"><input className="inp" value={edit.description} onChange={(e) => setEdit({ ...edit, description: e.target.value })} /></Field>

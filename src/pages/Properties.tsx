@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useApp, uid } from '../store'
 import { type Commutes, type Property, type Furnishing, type Workplace } from '../types'
-import { Badge, Check, confetti, CoordPaste, Count, Empty, Field, Menu, Modal, Num, Title, useBusy } from '../ui'
+import { Badge, Check, confetti, Count, Empty, Field, Menu, Modal, Num, Title, useBusy } from '../ui'
 import { ckey, costOf, driveTone, headcount, liveWorkplaces, metres, nearestStations, rm0, safeUrl } from '../lib/calc'
 import { getRush, range, typicalMin, useRush } from '../lib/rush'
 import { planAreas, type Plan } from '../lib/areas'
@@ -9,6 +9,7 @@ import { STAGE, TRACK, compareSet, comparePicks, rejectedLast, stage } from '../
 import { around, useSnapshot } from '../lib/neighbourhood'
 import { geocode, reverseArea } from '../lib/geo'
 import { LinkPrefill } from '../LinkPrefill'
+import { PinBlock } from '../map/PinPicker'
 import { api, shareUrl } from '../lib/api'
 import { downloadReport } from '../lib/report'
 
@@ -208,16 +209,16 @@ export default function Properties() {
         <Modal sticky title={edit.demo ? 'Sample property' : st.properties.some((x) => x.id === edit.id) ? 'Edit property' : 'Add property'} onClose={() => setEdit(null)}
           footer={<><button className="btn" onClick={() => setEdit(null)}>Cancel</button><button className="btn btn-primary" onClick={save}>Save</button></>}>
           <div className="grid gap-3 sm:grid-cols-3">
+            <datalist id="prop-types">{['Condominium', 'Apartment', 'Service residence', 'Flat', 'Terrace house', 'Semi-detached house', 'Bungalow', 'Studio'].map((t) => <option key={t} value={t} />)}</datalist>
+            <datalist id="prop-platforms">{['PropertyGuru', 'iProperty', 'Mudah', 'Facebook', 'Carousell', 'Agent / owner'].map((t) => <option key={t} value={t} />)}</datalist>
             <LinkPrefill edit={edit} setEdit={setEdit} defaults={st.properties.some((x) => x.id === edit.id) ? null : blank()} />
             <Section>Where</Section>
             <Field label="Name" className="sm:col-span-2"><input className="inp" autoFocus value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
             <Field label="Area (auto from location)"><input className="inp" value={edit.area} onChange={(e) => setEdit({ ...edit, area: e.target.value, areaAuto: false })} /></Field>
-            <Field label="Full address" className="sm:col-span-3"><input className="inp" autoComplete="off" value={edit.address} onChange={(e) => setEdit({ ...edit, address: e.target.value })} /></Field>
-            <CoordPaste className="sm:col-span-3" onSet={(lat, lng) => setEdit({ ...edit, lat, lng, geo: 'manual' })} />
-            <Field label="Latitude"><Num step={0.00001} value={edit.lat} onChange={(n) => setEdit({ ...edit, lat: n })} /></Field>
-            <Field label="Longitude"><Num step={0.00001} value={edit.lng} onChange={(n) => setEdit({ ...edit, lng: n })} /></Field>
-            <div className="flex items-end"><button className="btn w-full justify-center" disabled={busy || !edit.address} onClick={() => run(async () => { const r = await geocode(edit.address); if (!r) setMsg('No match found. Enter coordinates manually.'); else { setEdit({ ...edit, lat: r.lat, lng: r.lng, geo: 'auto' }); setMsg('Found: ' + r.label + ' (verify)') } })}>{busy ? '…' : 'Find coordinates'}</button></div>
+            <Field label="Full address" className="sm:col-span-2"><input className="inp" autoComplete="off" value={edit.address} onChange={(e) => setEdit({ ...edit, address: e.target.value })} /></Field>
+            <div className="flex items-end"><button className="btn w-full justify-center" disabled={busy || !edit.address} onClick={() => run(async () => { const r = await geocode(edit.address); if (!r) setMsg('No match found. Tap the map to place the pin instead.'); else { setEdit({ ...edit, lat: r.lat, lng: r.lng, geo: 'auto' }); setMsg('Found: ' + r.label + '. Drag the pin if it is not exactly right.') } })}>{busy ? '…' : 'Find on map'}</button></div>
             <div className="text-xs text-ink/55 sm:col-span-3">{err || msg}{edit.lat != null && near.length > 0 && ' Nearest: ' + near.map((x) => `${x.s.name} ${metres(x.d)}`).join(' · ')}</div>
+            <PinBlock className="sm:col-span-3" lat={edit.lat} lng={edit.lng} set={(p) => setEdit({ ...edit, ...p })} />
             <Section>Price</Section>
             <Field label="Monthly rent (RM)"><Num value={edit.rent} onChange={(n) => setEdit({ ...edit, rent: n ?? 0 })} /></Field>
             <Field label="Arrangement" className="sm:col-span-2"><select className="inp" value={edit.arrangement} onChange={(e) => setEdit({ ...edit, arrangement: e.target.value as Property['arrangement'] })}><option value="whole">Entire unit (split equally)</option><option value="room">Individual room (rent is per tenant)</option></select></Field>
@@ -232,13 +233,13 @@ export default function Properties() {
             <Field label="Other one-off charges"><Num value={edit.otherCharges} onChange={(n) => setEdit({ ...edit, otherCharges: n ?? 0 })} /></Field>
             <Field label="Available from"><input className="inp" type="date" value={edit.available} onChange={(e) => setEdit({ ...edit, available: e.target.value })} /></Field>
             <Section>The place</Section>
-            <Field label="Type"><input className="inp" value={edit.type} onChange={(e) => setEdit({ ...edit, type: e.target.value })} /></Field>
+            <Field label="Type"><input className="inp" list="prop-types" placeholder="Condominium, Apartment…" value={edit.type} onChange={(e) => setEdit({ ...edit, type: e.target.value })} /></Field>
             <Field label="Bedrooms"><Num value={edit.bedrooms} onChange={(n) => setEdit({ ...edit, bedrooms: n ?? 0 })} /></Field>
             <Field label="Bathrooms"><Num value={edit.bathrooms} onChange={(n) => setEdit({ ...edit, bathrooms: n ?? 0 })} /></Field>
             <Field label="Furnishing"><select className="inp" value={edit.furnishing} onChange={(e) => setEdit({ ...edit, furnishing: e.target.value as Furnishing })}><option>Fully furnished</option><option>Partially furnished</option><option>Unfurnished</option></select></Field>
             <Field label="Facilities (comma separated)" className="sm:col-span-2"><input className="inp" value={edit.facilities.join(', ')} onChange={(e) => setEdit({ ...edit, facilities: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) })} /></Field>
             <Section>Listing</Section>
-            <Field label="Platform"><input className="inp" placeholder="PropertyGuru, Mudah…" value={edit.platform} onChange={(e) => setEdit({ ...edit, platform: e.target.value })} /></Field>
+            <Field label="Platform"><input className="inp" list="prop-platforms" placeholder="PropertyGuru, Mudah…" value={edit.platform} onChange={(e) => setEdit({ ...edit, platform: e.target.value })} /></Field>
             <Field label="Status"><select className="inp" value={edit.status} onChange={(e) => setEdit({ ...edit, ...stage(e.target.value as Property['status']) })}>{[...TRACK, 'Rejected' as const].map((s) => <option key={s} value={s}>{STAGE[s]}</option>)}</select></Field>
             <Field label="Private notes" className="sm:col-span-3"><textarea className="inp" rows={3} value={edit.notes} onChange={(e) => setEdit({ ...edit, notes: e.target.value })} /></Field>
             <div className="sm:col-span-3"><span className="lbl">Photos (resized and saved with the listing) or paste an image link</span>

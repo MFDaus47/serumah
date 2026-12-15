@@ -6,7 +6,7 @@ import 'react-leaflet-cluster/dist/assets/MarkerCluster.css'
 import 'react-leaflet-cluster/dist/assets/MarkerCluster.Default.css'
 import { useApp } from '../store'
 import { useAuto } from '../lib/auto'
-import { Count, CoordPaste, Switch, Tags } from '../ui'
+import { Count, Switch, Tags } from '../ui'
 import { ckey, costOf, driveTone, haversine, headcount, liveWorkplaces, metres, mins, nearestStations, rm0, safeUrl, trainRoute, type TrainRoute } from '../lib/calc'
 import { KINDS, LINE_KIND, TAG, route } from '../lib/geo'
 import { HOUSE_PATH, PIN_BOX, listingClusterHtml, listingPinHtml, paintPin, pinView } from '../lib/pins'
@@ -339,8 +339,7 @@ export default function MapPage() {
     {!!missingW.length && (
       <div className="rise space-y-2 rounded-2xl bg-amber-50 p-3 text-sm text-amber-900">
         <b>{missingW.map((w) => w.name).join(', ')}</b> {missingW.length > 1 ? "don't" : "doesn't"} have a location yet.
-        {missingW.map((w) => <div key={w.id}><div className="mb-1 font-medium">{w.name}</div><CoordPaste onSet={(lat, lng) => place2('w', w.id, lat, lng)} />
-          <button className="mt-1 py-2 text-xs underline" onClick={() => startPick('w:' + w.id)}>or tap or click its spot on the map</button></div>)}
+        {missingW.map((w) => <div key={w.id} className="flex items-center justify-between gap-2"><span className="font-medium">{w.name}</span><button className="btn" onClick={() => startPick('w:' + w.id)}>Tap its spot on the map</button></div>)}
       </div>)}
     {!info.length && <div className="rounded-2xl border border-dashed p-6 text-center text-sm text-ink/60">No listings yet. Add one under Listings.</div>}
     {!!info.length && !shown.length && <div className="rounded-2xl border border-dashed p-6 text-center text-sm text-ink/60">Nothing matches these filters.</div>}
