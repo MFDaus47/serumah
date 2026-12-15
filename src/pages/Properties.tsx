@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useApp, uid } from '../store'
-import { type Commutes, type Property, type Furnishing, type Workplace } from '../types'
+import { type Commutes, type Property, type Furnishing, type Settings, type Workplace } from '../types'
 import { Badge, Check, confetti, Count, Empty, Field, Menu, Modal, Num, Title, useBusy } from '../ui'
 import { ckey, costOf, driveTone, headcount, liveWorkplaces, metres, nearestStations, rm0, safeUrl } from '../lib/calc'
 import { getRush, range, typicalMin, useRush } from '../lib/rush'
@@ -10,6 +10,8 @@ import { around, useSnapshot } from '../lib/neighbourhood'
 import { geocode, reverseArea } from '../lib/geo'
 import { LinkPrefill } from '../LinkPrefill'
 import { PinBlock } from '../map/PinPicker'
+import { useLayout } from '../lib/useLayout'
+import { fitOf, uniqueMin, type Fit } from '../lib/fit'
 import { api, shareUrl } from '../lib/api'
 import { downloadReport } from '../lib/report'
 
@@ -32,6 +34,7 @@ function shrink(file: File): Promise<string> {
 }
 /** Colour for a door-to-door trip: green = easy, amber = fine, red = long. */
 const tripTone = (m: number) => (m <= 30 ? '#22a06b' : m <= 50 ? '#e5a10f' : '#e5484d')
+const toneFor = (way: 'car' | 'train') => (way === 'car' ? driveTone : tripTone)
 
 type Way = 'car' | 'train'
 interface Leg { w: Workplace; min?: number; text?: string }
@@ -63,10 +66,49 @@ function Trips({ p, way, wps, plan }: { p: Property; way: Way; wps: Workplace[];
       <div className="mb-1 text-[11px] text-ink/50">{way === 'car' ? 'By car, as on the Map (typical rush hour when known).' : 'By train, door to door. An estimate.'}</div>
       <ul className="space-y-1" aria-label={way === 'car' ? 'Drive time to each workplace' : 'Train time to each workplace, door to door'}>
         {legs.map((l) => <li key={l.w.id} className="trip"><span className="truncate"><span className="dot mr-1.5" style={{ background: l.w.color }} />{l.w.name}</span>
-          <span className="bar">{l.min != null && <i style={{ width: `${Math.min(100, (l.min / 60) * 100)}%`, background: way === 'car' ? driveTone(l.min) : tripTone(l.min) }} />}</span>
+          <span className="bar">{l.min != null && <i style={{ width: `${Math.min(100, (l.min / 60) * 100)}%`, background: toneFor(way)(l.min) }} />}</span>
           <b>{l.text ?? '…'}</b></li>)}
       </ul>
     </div>)
+}
+
+interface Row { legs: Leg[] | null; per: number; fit: Fit }
+/** Phones: the trips, cost and fit label of each listing. "Cheapest" and "Shortest" are judged among the listings you have not rejected. */
+function rowsOf(list: Property[], way: Way, wps: Workplace[], plan: Plan, settings: Settings, commutes: Commutes, n: number): Map<string, Row> {
+  const rows = list.map((p) => {
+    const legs = p.lat == null || p.lng == null ? null : legsOf(p, way, wps, plan, commutes)
+    const mins = legs?.map((l) => l.min)
+    return { p, legs, per: costOf(p, settings, n).perTenant, mins, longest: mins?.length && mins.every((m) => m != null) ? Math.max(...(mins as number[])) : undefined }
+  })
+  const live = rows.map((r) => r.p.status !== 'Rejected')
+  const cheapest = uniqueMin(rows.map((r, i) => (live[i] ? r.per : undefined))), shortest = uniqueMin(rows.map((r, i) => (live[i] ? r.longest : undefined)))
+  return new Map(rows.map((r, i) => [r.p.id, { legs: r.legs, per: r.per, fit: fitOf({ per: r.per, allowance: settings.allowance, mins: r.mins ?? [], way, cheapest: i === cheapest, shortest: i === shortest }) }]))
+}
+
+/** Phones: a short row per listing, so several fit on a screen: name, price each, a bar per workplace, and the fit label. Tap to open the full card. */
+function CompactRow({ p, row, way, hasPlaces, onOpen, onStar }: { p: Property; row: Row; way: Way; hasPlaces: boolean; onOpen: () => void; onStar: () => void }) {
+  const rej = p.status === 'Rejected', tone = toneFor(way)
+  return (
+    <article className={`card rise flex min-w-0 items-start gap-1 !p-0 ${rej ? 'is-out' : ''}`}>
+      <button className="crow min-w-0 flex-1 cursor-pointer rounded-2xl py-3 pl-4 pr-1 text-left" onClick={onOpen} aria-label={`Open ${p.name}`}>
+        <span className="flex items-baseline gap-3">
+          <b className="min-w-0 flex-1 truncate text-[15px] leading-snug">{p.name}</b>
+          <b className="shrink-0 tabular-nums">{rm0(row.per)}<span className="ml-0.5 text-[11px] font-medium text-ink/50">/mo</span></b>
+        </span>
+        <span className="mt-0.5 block truncate text-xs text-ink/55">{[p.area || p.address || 'No area yet', STAGE[p.status], p.demo && 'Sample'].filter(Boolean).join(' · ')}</span>
+        {!rej && (p.lat == null ? <span className="mt-2 block text-xs text-ink/50">Add its location to see commute times.</span>
+          : !row.legs ? <span className="mt-2 block text-xs text-ink/50">No train trip reaches every workplace. Try Car.</span>
+          : <>
+            {hasPlaces && <span className="trips-sm" data-many={row.legs.length > 3 || undefined} role="list" aria-label={way === 'car' ? 'Drive time to each workplace' : 'Train time to each workplace'}>
+              {row.legs.map((l) => <span key={l.w.id} role="listitem" className="trip-sm" aria-label={`${l.w.name}: ${l.text ?? 'still loading'}`}>
+                <span className="truncate"><span className="dot mr-1" style={{ background: l.w.color }} />{l.w.name}</span>
+                <span className="bar">{l.min != null && <i style={{ width: `${Math.min(100, (l.min / 60) * 100)}%`, background: tone(l.min) }} />}</span>
+                <b>{l.min != null ? `${Math.round(l.min)}m` : '…'}</b></span>)}
+            </span>}
+            <span className="fit" data-tone={row.fit.tone}><b>{row.fit.label}</b><span className="truncate">{row.fit.reasons.slice(0, 2).join(' · ')}</span></span></>)}
+      </button>
+      <button className={`star mr-1 ${p.favourite ? 'on' : ''}`} aria-label={p.favourite ? `Remove star from ${p.name}` : `Star ${p.name}`} aria-pressed={p.favourite} onClick={onStar}>{p.favourite ? '★' : '☆'}</button>
+    </article>)
 }
 
 /** Two to four places side by side. The best value in each row is marked. */
@@ -141,11 +183,16 @@ export default function Properties() {
   const list = rejectedLast(st.properties.filter((p) => (!stat || p.status === stat || (stat === '★' && p.favourite)) && (p.name + p.area + p.address).toLowerCase().includes(q.toLowerCase())), (p) => p.status === 'Rejected')
   const reject = (p: Property) => { upd(p.id, stage('Rejected')); toast(`Rejected ${p.name}. It moves to the end of the list.`, { undo: true }) }
   const [cmp, setCmp] = useState<string[] | null>(null)
+  const phone = useLayout() === 'phone'
+  const [open, setOpen] = useState<string[]>([]) // phones: which listings are expanded from their short row
+  const toggle = (id: string) => setOpen((o) => (o.includes(id) ? o.filter((x) => x !== id) : [...o, id]))
   const [way, setWayRaw] = useState<Way>(() => (localStorage.getItem('serumah-way') === 'train' ? 'train' : 'car')) // car by default: it matches the Map
   const setWay = (w: Way) => { setWayRaw(w); localStorage.setItem('serumah-way', w) }
   const wps = liveWorkplaces(st.workplaces, st.tenants, st.settings).filter((w) => w.lat != null)
   // the Best areas scoring without its map grid: train door to door from each listing to every workplace
   const plan = useMemo(() => planAreas(st, undefined, false), [st.stations, st.workplaces, st.tenants, st.settings]) // eslint-disable-line react-hooks/exhaustive-deps
+  useRush() // the phone rows' fit labels follow rush-hour drive times as they arrive
+  const rows = phone ? rowsOf(list, way, wps, plan, st.settings, st.commutes, n) : null
   const demoCount = st.properties.filter((p) => p.demo).length
   const near = edit ? nearestStations(edit, st.stations) : []
 
@@ -174,6 +221,7 @@ export default function Properties() {
       <div className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
         {list.map((p, i) => {
           const c = costOf(p, st.settings, n), link = safeUrl(p.url), rej = p.status === 'Rejected', step = TRACK.indexOf(p.status)
+          if (rows && !open.includes(p.id)) return <CompactRow key={p.id} p={p} row={rows.get(p.id)!} way={way} hasPlaces={way === 'car' ? wps.length > 0 : plan.used.length > 0} onOpen={() => toggle(p.id)} onStar={() => upd(p.id, { favourite: !p.favourite })} />
           return (
             <article key={p.id} className={`card rise space-y-3 ${rej ? 'is-out' : ''}`} style={{ animationDelay: `${Math.min(i, 9) * 40}ms` }}>
               <div className="flex items-start gap-3">
@@ -193,6 +241,7 @@ export default function Properties() {
                 </div>}
               <div className="flex items-center gap-2">
                 <button className="btn" onClick={() => { setEdit(p); setMsg('') }}>Edit</button>
+                {phone && <button className="btn btn-quiet" onClick={() => toggle(p.id)}>Show less</button>}
                 {link && <a className="btn" href={link} target="_blank" rel="noreferrer">Open listing ↗</a>}
                 <Menu label={`More for ${p.name}`} className="ml-auto">
                   <button onClick={() => report(p)}>Download a report</button>

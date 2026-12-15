@@ -108,6 +108,15 @@ details.card[open] > summary::after { transform: rotate(-135deg); top: 10px; }
 .menu { @apply absolute right-0 top-full z-50 mt-2 w-64 origin-top-right rounded-2xl bg-white/95 p-1.5 shadow-xl backdrop-blur-xl; animation: menu .18s cubic-bezier(.2, .8, .2, 1); box-shadow: 0 0 0 1px #0000000d, 0 18px 50px -12px #0000004d; }
 .menu button { @apply block w-full cursor-pointer rounded-xl px-3 py-2 text-left text-sm transition-colors hover:bg-black/5; }
 .menu hr { @apply my-1 border-black/5; }
+.menu button:disabled { opacity: .4; pointer-events: none; }
+/* Phones: no top bar, just one round button (the logo) in the corner. It floats over the page and over the map. */
+.phonebar { position: fixed; z-index: 1500; top: calc(8px + env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right)); }
+.phonebar { transition: transform .25s cubic-bezier(.2, .9, .25, 1), opacity .2s; }
+.phonebar[data-away] { transform: translateY(-70px); opacity: 0; pointer-events: none; }
+.menu-trigger { position: relative; display: grid; width: 44px; height: 44px; place-items: center; cursor: pointer; border-radius: 9999px; background: #ffffffeb; transition: transform .15s;
+  box-shadow: 0 0 0 1px #0000000d, 0 6px 18px -6px #1a245973; }
+.menu-trigger:active { transform: scale(.92); }
+.phonebar-dot { position: absolute; right: 2px; bottom: 2px; width: 11px; height: 11px; border-radius: 9999px; border: 2px solid #fff; }
 
 /* ---------- sheets, toasts ---------- */
 .backdrop { animation: fade .2s ease; overscroll-behavior: contain; }
@@ -180,7 +189,9 @@ details.card[open] > summary::after { transform: rotate(-135deg); top: 10px; }
 .mx[data-layout="phone"] .mx-mapcol { position: fixed; inset: 0 0 var(--tabbar) 0; z-index: 1; }
 .mx[data-layout="phone"] .mx-stage { position: absolute; inset: 0; overflow: hidden; }
 .mx[data-layout="phone"] .mx-mapbox { height: 100%; min-height: 0; border-radius: 0; box-shadow: none; }
-.mx[data-layout="phone"] .mx-top { top: calc(var(--hdr) + 8px); }
+.mx[data-layout="phone"] .mx-top { top: calc(var(--hdr) + 8px + env(safe-area-inset-top)); }
+/* the round menu button sits at the right end of the chip row */
+.mx[data-layout="phone"] .fchips { margin-right: 58px; }
 /* pinch zooms on a phone, and the +/- buttons would sit under the chips */
 .mx[data-layout="phone"] .leaflet-control-zoom { display: none; }
 /* keep the OpenStreetMap credit visible (their licence asks for it) by lifting it above the sheet and strip */
@@ -190,7 +201,7 @@ details.card[open] > summary::after { transform: rotate(-135deg); top: 10px; }
 .slide:has(> .mx[data-layout="phone"]), .enter:has(.mx[data-layout="phone"]) { animation-name: fade; }
 html:has(.mx[data-layout="phone"]) { overscroll-behavior: none; }
 /* the bottom of the phone map is busy (strip, sheet, tab bar), so toasts drop in under the chips instead */
-body:has(.mx[data-layout="phone"]) .toasts { top: calc(var(--hdr) + 64px); bottom: auto; }
+body:has(.mx[data-layout="phone"]) .toasts { top: calc(var(--hdr) + 64px + env(safe-area-inset-top)); bottom: auto; }
 
 .mx-top { position: absolute; left: 0; right: 0; z-index: 1050; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
 .mx-top > * { pointer-events: auto; }
@@ -218,14 +229,17 @@ body:has(.mx[data-layout="phone"]) .toasts { top: calc(var(--hdr) + 64px); botto
 /* a fully open sheet covers the map, so its button and credit go with it */
 .mx[data-snap="full"] .map-fab, .mx[data-snap="full"] .leaflet-bottom { visibility: hidden; }
 
+/* The sheet is nearly opaque instead of frosted: a blur over a map that is being dragged has to be redrawn every frame, which is what makes panning stutter on phones. */
 /* Bottom sheet (src/map/BottomSheet.tsx). touch-action: none hands every finger movement on it to our pointer
    handlers instead of the browser's own scrolling; only a fully open sheet lets the list scroll natively. */
 .bsheet { position: absolute; left: 0; right: 0; bottom: 0; z-index: 1100; display: flex; flex-direction: column; touch-action: none;
-  border-radius: 22px 22px 0 0; background: #ffffffeb; backdrop-filter: blur(20px) saturate(1.6); -webkit-backdrop-filter: blur(20px) saturate(1.6);
+  border-radius: 22px 22px 0 0; background: #fffffff7;
   box-shadow: 0 0 0 1px #0000000d, 0 -10px 30px -14px #1a245966; will-change: transform; transition: transform .38s cubic-bezier(.2, .9, .25, 1); }
 .bsheet[data-dragging="1"] { transition: none; }
 .bsheet-head { flex: none; position: relative; }
 /* "Show map": the way to put the panel away with one tap (the handle itself steps up, then down, so from half it goes to full). */
+.swap { animation: swap .3s cubic-bezier(.2, .9, .25, 1) both; }
+@keyframes swap { from { opacity: 0; transform: translateX(calc(var(--dir, 0) * 36px)) translateY(calc(10px * (1 - var(--dir, 0) * var(--dir, 0)))); } }
 .bsheet-min { position: absolute; top: 12px; right: max(12px, env(safe-area-inset-right)); }
 .bsheet:not([data-snap="peek"]) .bsheet-handle { padding-right: 112px; }
 .bsheet-handle { display: block; width: 100%; padding: 8px max(16px, env(safe-area-inset-right)) 12px max(16px, env(safe-area-inset-left)); text-align: left; cursor: grab; border-radius: 22px 22px 0 0; }
@@ -348,3 +362,24 @@ body:has(.mx[data-layout="phone"]) .toasts { top: calc(var(--hdr) + 64px); botto
   .track button:not([aria-checked="true"]) { color: transparent; }
   .track button[aria-checked="true"] { overflow: visible; }
 }
+
+/* Costs page, phones: backup and spreadsheets as a plain list of buttons */
+.data-tools { display: grid; gap: .5rem; }
+.data-tools hr { display: none; }
+.data-tools button { cursor: pointer; border-radius: 1rem; background: #0000000d; padding: .75rem 1rem; text-align: left; font-size: .875rem; font-weight: 500; }
+
+/* Listings on phones: the short row (src/pages/Properties.tsx CompactRow) */
+.crow { display: block; -webkit-tap-highlight-color: transparent; transition: background .15s; }
+.crow:active { background: #14204a0a; }
+.trips-sm { display: grid; gap: 3px 14px; margin-top: .55rem; }
+.trips-sm[data-many] { grid-template-columns: repeat(2, minmax(0, 1fr)); } /* four or more workplaces: two columns keep the row short */
+.trip-sm { display: grid; grid-template-columns: 5.4rem minmax(0, 1fr) 1.7rem; align-items: center; gap: 6px; font-size: 11px; line-height: 1.2; color: #14204ab3; }
+.trips-sm[data-many] .trip-sm { grid-template-columns: 3.6rem minmax(0, 1fr) 1.7rem; gap: 5px; }
+.trip-sm .bar { height: 5px; }
+.trip-sm b { text-align: right; font-weight: 600; color: var(--color-ink); font-variant-numeric: tabular-nums; }
+.fit { --fit: #14204a85; display: flex; align-items: center; gap: .5rem; min-width: 0; margin-top: .6rem; font-size: 12px; color: #14204a99; }
+.fit > b { flex: none; display: inline-flex; align-items: center; gap: 5px; border-radius: 9999px; padding: 2px 9px 2px 7px; font-size: 11.5px; font-weight: 650; color: var(--fit); background: color-mix(in srgb, var(--fit) 13%, transparent); }
+.fit > b::before { content: ""; width: 6px; height: 6px; border-radius: 9999px; background: var(--fit); }
+.fit[data-tone="good"] { --fit: #167a52; }
+.fit[data-tone="ok"] { --fit: #a8700a; }
+.fit[data-tone="bad"] { --fit: #cf3338; }

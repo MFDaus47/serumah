@@ -34,8 +34,10 @@ export default function Tenants() {
         <div className="min-w-[16rem] flex-1 text-sm">
           <div className="mb-2 font-medium">Who counts?</div>
           <div className="flex flex-wrap gap-2">{TENANT_STATUSES.map((x) => <button key={x} className="chip" aria-pressed={st.settings.pool.includes(x)} onClick={() => toggle(x)}><span className="dot" style={{ background: tone[x] }} />{x}</button>)}</div>
-          <p className="mt-2 text-ink/55">{inPool.length} {inPool.length === 1 ? 'person counts' : 'people count'}. Override the split here (blank = {inPool.length}):{' '}
-            <input className="inp !inline !w-20 !py-0.5" type="number" inputMode="numeric" min={1} placeholder="auto" value={st.settings.headcount ?? ''} onChange={(e) => set((s) => ({ settings: { ...s.settings, headcount: e.target.value ? Math.max(1, Math.floor(+e.target.value)) : null } }))} /> The default of 5 is a planning guess, not final.</p>
+          <p className="mt-2 text-ink/55">{inPool.length} {inPool.length === 1 ? 'person counts' : 'people count'}.{' '}
+            {n === inPool.length ? 'Costs are split equally between them.' : <>You set the split to {n}, so costs are shared {n} ways. <button className="underline" onClick={() => set((s) => ({ settings: { ...s.settings, headcount: null } }))}>Use {inPool.length} instead</button>.</>}</p>
+          <label className="mt-2 flex items-center gap-2 text-ink/55">Plan for a different number
+            <input className="inp !inline !w-20 !py-0.5" type="number" inputMode="numeric" min={1} placeholder="auto" aria-label="Split costs between this many people" value={st.settings.headcount ?? ''} onChange={(e) => set((s) => ({ settings: { ...s.settings, headcount: e.target.value ? Math.max(1, Math.floor(+e.target.value)) : null } }))} /></label>
         </div>
       </div>
       <h2 className="mb-2">Counting in ({mine.length})</h2>
