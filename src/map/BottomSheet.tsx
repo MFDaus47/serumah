@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { cycleSnap, pickSnap, rubberBand, snapHeights, stepSnap, velocityOf, type Snap, type SnapHeights } from '../lib/sheet'
+import { swipeOf } from '../lib/swipe'
 
 const SAY: Record<Snap, string> = { peek: 'collapsed', half: 'half open', full: 'fully open' }
 const DRAG_SLOP = 6 // px a finger may wobble before a press becomes a drag (so taps on buttons still work)
@@ -18,14 +19,17 @@ const DRAG_SLOP = 6 // px a finger may wobble before a press becomes a drag (so 
  * about the final snap. Keyboard and screen readers get a real <button> (press to cycle, arrow keys to step), which
  * is also the non-drag alternative WCAG 2.5.7 asks for.
  */
-export function BottomSheet({ snap, onSnap, topReserve, onHeights, summary, label, children }: {
+export function BottomSheet({ snap, onSnap, topReserve, onHeights, onSwipe, summary, label, children }: {
   snap: Snap; onSnap: (s: Snap) => void; topReserve: number; onHeights?: (h: SnapHeights) => void
+  /** A sideways swipe while the sheet is open: -1 previous, 1 next (the listing details). */
+  onSwipe?: (dir: -1 | 1) => void
   summary: ReactNode; label: string; children: ReactNode
 }) {
   const el = useRef<HTMLElement>(null), head = useRef<HTMLDivElement>(null), body = useRef<HTMLDivElement>(null), handle = useRef<HTMLButtonElement>(null)
   const [h, setH] = useState<SnapHeights>({ peek: 96, half: 300, full: 600 })
   const [say, setSay] = useState('')
-  const drag = useRef<{ id: number; y0: number; h0: number; on: boolean; samples: { t: number; y: number }[] } | null>(null)
+  // axis: which way this finger decided to go ('' until it moves past the slop); xOnly: a finger on the scrolling list may only swipe sideways
+  const drag = useRef<{ id: number; x0: number; y0: number; t0: number; h0: number; on: boolean; axis: '' | 'x' | 'y'; xOnly: boolean; samples: { t: number; y: number }[] } | null>(null)
   const swallowClick = useRef(false)
 
   // Measure the area the sheet lives in and its own header. ResizeObserver also catches rotation, the iOS toolbar
@@ -60,31 +64,49 @@ export function BottomSheet({ snap, onSnap, topReserve, onHeights, summary, labe
     if (snap === 'peek' && body.current?.contains(document.activeElement)) handle.current?.focus()
   }, [snap, label])
 
+  // Slide the content a little with a sideways finger, so a swipe feels like moving a page (and springs back when it is not one).
+  const slide = (dx: number, settle = false) => {
+    const b = body.current; if (!b) return
+    b.style.transition = settle ? 'transform .25s cubic-bezier(.2,.9,.25,1)' : 'none'
+    b.style.transform = dx ? `translateX(${dx * 0.35}px)` : ''
+  }
   const down = (e: PointerEvent) => {
     if (e.button !== 0) return
-    // fully open: the list scrolls natively, so only the header drags
-    if (snap === 'full' && !head.current?.contains(e.target as Node)) return
-    drag.current = { id: e.pointerId, y0: e.clientY, h0: h[snap], on: false, samples: [{ t: e.timeStamp, y: e.clientY }] }
+    // fully open: the list scrolls natively, so only the header drags up and down (a sideways swipe still works anywhere)
+    const inHead = !!head.current?.contains(e.target as Node)
+    if (snap === 'full' && !inHead && !onSwipe) return
+    drag.current = { id: e.pointerId, x0: e.clientX, y0: e.clientY, t0: e.timeStamp, h0: h[snap], on: false, axis: '', xOnly: snap === 'full' && !inHead, samples: [{ t: e.timeStamp, y: e.clientY }] }
   }
   const move = (e: PointerEvent) => {
     const d = drag.current; if (!d || d.id !== e.pointerId) return
-    if (!d.on) {
-      if (Math.abs(e.clientY - d.y0) < DRAG_SLOP) return
-      d.on = true
+    if (!d.axis) {
+      const dx = e.clientX - d.x0, dy = e.clientY - d.y0
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < DRAG_SLOP) return
+      d.axis = onSwipe && snap !== 'peek' && Math.abs(dx) > 1.2 * Math.abs(dy) ? 'x' : 'y'
+      if (d.axis === 'y' && d.xOnly) { drag.current = null; return } // the list is scrolling natively
+      d.on = d.axis === 'y'
       el.current?.setPointerCapture(e.pointerId) // keep getting moves even if the finger leaves the sheet
     }
+    if (d.axis === 'x') { slide(e.clientX - d.x0); return }
     d.samples.push({ t: e.timeStamp, y: e.clientY }); if (d.samples.length > 12) d.samples.shift()
     place(rubberBand(d.h0 + d.y0 - e.clientY, h.peek, h.full), false)
   }
   const up = (e: PointerEvent) => {
     const d = drag.current; if (!d || d.id !== e.pointerId) return
     drag.current = null
+    if (d.axis === 'x') {
+      slide(0, true)
+      swallowClick.current = true; setTimeout(() => { swallowClick.current = false }, 60) // a swipe must not also press the button under the finger
+      const dir = swipeOf(e.clientX - d.x0, e.clientY - d.y0, e.timeStamp - d.t0)
+      if (dir) onSwipe?.(dir)
+      return
+    }
     if (!d.on) return
     swallowClick.current = true // the click that follows a drag must not also press a button under the finger
     const next = pickSnap(h, d.h0 + d.y0 - e.clientY, velocityOf(d.samples))
     if (next === snap) place(h[snap], true); else onSnap(next)
   }
-  const cancel = () => { if (drag.current?.on) place(h[snap], true); drag.current = null }
+  const cancel = () => { if (drag.current?.axis === 'x') slide(0, true); else if (drag.current?.on) place(h[snap], true); drag.current = null }
 
   const key = (e: KeyboardEvent<HTMLButtonElement>) => {
     const to = e.key === 'ArrowUp' ? stepSnap(snap, 1) : e.key === 'ArrowDown' ? stepSnap(snap, -1) : e.key === 'Home' ? 'full' : e.key === 'End' ? 'peek' : null

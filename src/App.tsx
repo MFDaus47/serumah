@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type Form
 import { Provider, useApp } from './store'
 import { Menu } from './ui'
 import { inviteLink } from './lib/api'
+import { DataTools, InviteButton } from './DataTools'
 import { AutoCtx, useAutomation } from './lib/auto'
 import Backdrop from './Backdrop'
 
@@ -65,30 +66,30 @@ function Lock() {
 }
 
 function DataMenu() {
-  const { exportJson, importJson, downloadCsv, reset, toast, sync } = useApp()
-  const file = useRef<HTMLInputElement>(null)
-  const save = () => {
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([exportJson()], { type: 'application/json' }))
-    a.download = `serumah-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000)
-  }
-  const csv = (t: string) => { downloadCsv(t).catch(() => toast('Could not download that file.', { tone: 'warn' })) }
+  return <Menu label="Data and backup"><DataTools /></Menu>
+}
+
+/** Phones have no top bar (every row counts): one round button over the page holds what the bar used to. Backup and
+ *  spreadsheets moved to the bottom of Costs; this keeps only what you reach for often. */
+function PhoneMenu({ go, dot, label, status, retry }: { go: (p: Page) => void; dot: string; label: string; status: string; retry: () => void }) {
+  const { undo, canUndo, sync } = useApp()
+  // Out of the way while you scroll down a page, back as soon as you scroll up (the map page does not scroll, so it stays).
+  const [away, setAway] = useState(false)
+  useEffect(() => {
+    let last = window.scrollY
+    const f = () => { const y = window.scrollY; if (Math.abs(y - last) > 8) { setAway(y > last && y > 80); last = y } }
+    window.addEventListener('scroll', f, { passive: true }); return () => window.removeEventListener('scroll', f)
+  }, [])
   return (
-    <>
-      <Menu label="Data and backup">
-        <button onClick={save}>Download backup (JSON)</button>
-        <button onClick={() => file.current?.click()}>Restore from backup…</button>
-        {sync !== 'local' && inviteLink() && <button onClick={() => { navigator.clipboard.writeText(inviteLink()).then(() => toast('Invite link copied. Anyone with it can open Serumah, so share it only with your group.'), () => window.prompt('Copy this invite link (Ctrl+C), then send it to your group:', inviteLink())) }}>Copy invite link</button>}
-        {sync !== 'local' && <><hr /><button onClick={() => csv('properties')}>Listings as spreadsheet (CSV)</button><button onClick={() => csv('tenants')}>Housemates (CSV)</button><button onClick={() => csv('workplaces')}>Workplaces (CSV)</button></>}
+    <div className="phonebar sm:hidden" data-away={away || undefined}>
+      <Menu label="Menu" trigger={<><Logo size={28} /><i className={`phonebar-dot ${status ? 'animate-pulse' : ''}`} style={{ background: status ? 'var(--color-signal)' : dot }} /></>}>
+        <div className="flex items-center gap-2 px-3 py-2 text-xs text-ink/60"><span className="dot shrink-0" style={{ background: dot }} />{status || label}{/paused|Couldn't/.test(status) && <button className="!inline-block !w-auto !rounded-full !bg-black/5 !px-2.5 !py-0.5 text-xs font-semibold" onClick={retry}>Retry</button>}</div>
+        <button disabled={!canUndo} onClick={undo}>Undo last change</button>
+        {sync !== 'local' && inviteLink() && <InviteButton />}
         <hr />
-        <button className="text-red-600" onClick={() => { if (confirm(`Replace ALL data with the sample setup?${sync === 'local' ? '' : ' This changes it for everyone in the group.'}`)) { reset(); toast('Back to the sample setup') } }}>Reset to sample data…</button>
+        <button onClick={() => { go('Costs'); setTimeout(() => document.getElementById('your-data')?.scrollIntoView({ behavior: 'smooth' }), 350) }}>Backup and export…</button>
       </Menu>
-      <input ref={file} type="file" accept="application/json,.json" hidden onChange={async (e) => {
-        const f = e.target.files?.[0]; e.target.value = ''
-        if (!f) return
-        const m = importJson(await f.text()); toast(m || 'Backup restored', { undo: !m, tone: m ? 'warn' : 'ok' })
-      }} />
-    </>
-  )
+    </div>)
 }
 
 const SYNC = { saved: ['#34c759', 'Saved'], saving: ['#3c5ac8', 'Saving…'], offline: ['#f59e0b', 'Offline: will sync'], local: ['#94a3b8', 'This browser only'] } as const
@@ -120,7 +121,7 @@ function Shell() {
   const Current = PAGES[page]
   return (
     <div className="enter min-h-dvh">
-      <header ref={hdr} className="safe-top safe-x sticky top-0 z-[1500] flex items-center gap-x-3 gap-y-1 border-b border-black/5 bg-white/80 px-3 py-2 backdrop-blur-xl sm:flex-wrap sm:gap-x-5 sm:px-4">
+      <header ref={hdr} className="safe-top safe-x sticky top-0 z-[1500] flex max-sm:hidden items-center gap-x-3 gap-y-1 border-b border-black/5 bg-white/80 px-3 py-2 backdrop-blur-xl sm:flex-wrap sm:gap-x-5 sm:px-4">
         {/* on a phone a live status message needs the room more than the app name next to its logo */}
         <div className="flex shrink-0 items-center gap-2 text-[17px] font-semibold tracking-tight text-ink"><Logo size={30} /><span className={status ? 'max-sm:sr-only' : ''}>Serumah</span></div>
         {/* Tablets and desktops: pill tabs in the header. Phones get the tab bar at the bottom instead (see below). */}
@@ -136,7 +137,8 @@ function Shell() {
           <DataMenu />
         </div>
       </header>
-      <main className="safe-x mx-auto max-w-[1600px] p-3 pb-[calc(5.5rem+env(safe-area-inset-bottom))] sm:p-4">
+      <PhoneMenu go={go} dot={dot} label={label} status={status} retry={retry} />
+      <main className="safe-x mx-auto max-w-[1600px] p-3 pb-[calc(5.5rem+env(safe-area-inset-bottom))] max-sm:pt-[calc(.75rem+env(safe-area-inset-top))] sm:p-4">
         {saveError && <div className="mb-3 rounded-xl bg-red-50 p-3 text-sm text-red-700">{saveError}</div>}
         <AutoCtx.Provider value={auto}>
           <Suspense fallback={<div className="grid h-[50dvh] place-items-center"><div className="float"><Logo size={44} /></div></div>}>
@@ -149,6 +151,7 @@ function Shell() {
         {(Object.keys(LOAD) as Page[]).map((n) => <button key={n} onClick={() => go(n)} aria-current={page === n ? 'page' : undefined}><Icon p={n} /><span>{n}</span></button>)}
       </nav>
       <div className="toasts" aria-live="polite">
+        {/paused|Couldn't/.test(status) && <div className="toast warn sm:hidden">{status}<button onClick={retry}>Retry</button><span className="w-1" /></div>}
         {toasts.map((t) => <div key={t.id} className={`toast ${t.tone === 'warn' ? 'warn' : ''}`}>{t.text}{t.undo && <button onClick={() => { undo(); dismiss(t.id) }}>Undo</button>}<span className="w-1" /></div>)}
       </div>
     </div>

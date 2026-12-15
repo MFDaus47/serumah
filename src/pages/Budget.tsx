@@ -3,6 +3,7 @@ import { useApp, uid } from '../store'
 import { Count, Empty, Field, Num, Title } from '../ui'
 import { costOf, headcount, monthsBetween, rm, rm0 } from '../lib/calc'
 import { comparePicks } from '../lib/progress'
+import { DataTools } from '../DataTools'
 
 /** Ring that fills to show how much of the allowance the rent takes. */
 function Gauge({ used, allowance, per }: { used: number; allowance: number; per: number }) {
@@ -50,7 +51,7 @@ export default function Budget() {
               <Row k={prop.arrangement === 'room' ? 'Per person (own room, not divided)' : `Per person (÷${n})`} v={rm(A.perTenant)} bold />
               <Row k="Left from allowance" v={rm(A.remaining)} bold bad={A.remaining < 0} /><Row k={`Over ${A.months.toFixed(1)} months`} v={rm(A.total)} />
               <Row k="Move-in, whole group" v={rm(A.moveIn)} /><Row k="Move-in per person" v={rm(A.moveInPerTenant)} bold />
-              <Row k="Deposits: security / advance / utility / other" v={`${prop.depositSecurity} / ${prop.depositAdvance} / ${prop.depositUtility} / ${prop.otherCharges}`} />
+              {([['Security deposit', prop.depositSecurity], ['Advance rental', prop.depositAdvance], ['Utility deposit', prop.depositUtility], ['Other one-off charges', prop.otherCharges]] as [string, number][]).filter(([, v]) => v).map(([k, v]) => <Row key={k} k={k} v={rm0(v)} />)}
               {A.months < prop.minTenancy && <div className="rounded-xl bg-amber-50 p-2 text-amber-800 sm:col-span-2">⚠ Your stay of {A.months.toFixed(1)} months is shorter than the {prop.minTenancy}-month minimum tenancy.</div>}
             </div>
           </div>) : <Empty icon="🧮">{st.properties.length ? 'Pick a place to see what it costs each of you.' : 'Add a listing first.'}</Empty>}
@@ -96,6 +97,8 @@ export default function Budget() {
         {st.scenarios.map((x) => <span key={x.id} className="chip">{x.name} ({x.headcount}) <button onClick={() => setS({ headcount: x.headcount })} className="tap -my-2 px-1 text-signal">use</button> <button className="tap -my-2 px-1 text-red-600" aria-label={`Delete ${x.name}`} onClick={() => set((z) => ({ scenarios: z.scenarios.filter((y) => y.id !== x.id) }))}>✕</button></span>)}
         <input className="inp !w-40" placeholder="name" enterKeyHint="done" aria-label="Scenario name" value={name} onChange={(e) => setName(e.target.value)} />
         <button className="btn" onClick={() => { set((z) => ({ scenarios: [...z.scenarios, { id: uid(), name: name || `${n} people`, headcount: n }] })); setName('') }}>Save current ({n})</button></div>
+      {/* phones have no top bar, so backup and spreadsheets live here (tablets and desktops keep them in the header menu) */}
+      <section id="your-data" className="mt-8 scroll-mt-4 sm:hidden"><h2 className="mb-2">Your data</h2><p className="mb-3 text-sm text-ink/55">Keep a copy of everything, or move it into a spreadsheet.</p><div className="data-tools"><DataTools withInvite={false} /></div></section>
     </div>
   )
 }

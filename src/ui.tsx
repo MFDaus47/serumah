@@ -50,7 +50,7 @@ export const Empty = ({ children, icon = '🏠' }: { children: ReactNode; icon?:
 )
 
 export const Title = ({ children, sub, right }: { children: ReactNode; sub?: ReactNode; right?: ReactNode }) => (
-  <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+  <div className="mb-5 flex flex-wrap items-end justify-between gap-3 max-sm:pr-12">
     <div><h1>{children}</h1>{sub && <p className="mt-0.5 text-sm text-ink/55">{sub}</p>}</div><div className="flex flex-wrap gap-2">{right}</div>
   </div>
 )
@@ -92,7 +92,7 @@ export function Modal({ title, onClose, children, footer, sticky }: { title: str
 }
 
 /** A ⋯ button with a drop-down of actions. A click on any item, outside, or Esc closes it. */
-export function Menu({ label, children, className = '' }: { label: string; children: ReactNode; className?: string }) {
+export function Menu({ label, children, className = '', trigger }: { label: string; children: ReactNode; className?: string; trigger?: ReactNode }) {
   const [open, setOpen] = useState(false), box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!open) return
@@ -104,7 +104,7 @@ export function Menu({ label, children, className = '' }: { label: string; child
   }, [open])
   return (
     <div className={`relative ${className}`} ref={box}>
-      <button className="btn !px-3" onClick={() => setOpen(!open)} aria-label={label} aria-expanded={open}>⋯</button>
+      <button className={trigger ? 'menu-trigger' : 'btn !px-3'} onClick={() => setOpen(!open)} aria-label={label} aria-expanded={open}>{trigger ?? '⋯'}</button>
       {open && <div className="menu" onClick={(e) => (e.target as HTMLElement).closest('button') && setOpen(false)}>{children}</div>}
     </div>
   )

@@ -9,6 +9,8 @@ import { useAuto } from '../lib/auto'
 import { Count, Switch, Tags } from '../ui'
 import { ckey, costOf, driveTone, haversine, headcount, liveWorkplaces, metres, mins, nearestStations, rm0, safeUrl, trainRoute, type TrainRoute } from '../lib/calc'
 import { KINDS, LINE_KIND, TAG, route } from '../lib/geo'
+import { routeFrame } from '../lib/frame'
+import { neighbour } from '../lib/swipe'
 import { HOUSE_PATH, PIN_BOX, listingClusterHtml, listingPinHtml, paintPin, pinView } from '../lib/pins'
 import { NO_FILTERS, matches, roomsLabel, type Filters } from '../lib/filters'
 import { visibleCentreShift, type Snap, type SnapHeights } from '../lib/sheet'
@@ -71,9 +73,17 @@ function aim(map: L.Map, ll: [number, number], z: number, c: Cover) {
   const target = shift ? map.unproject(map.project(ll, z).add([0, shift]), z) : L.latLng(ll)
   if (prefersReducedMotion()) map.setView(target, z, { animate: false }); else map.flyTo(target, z, { duration: 0.7 })
 }
+/** Phone: frame a listing so it sits in the middle of the part of the map you can see, with every workplace in view
+ *  (never closer than street level 15, never further out than 12). Without workplaces it just centres the listing. */
+function frame(map: L.Map, pin: [number, number], others: [number, number][], c: Cover) {
+  if (!others.length) return aim(map, pin, Math.max(map.getZoom(), 14), c)
+  const room = map.getSize().y - 120 // keep at least this much to fit into, even when the sheet is tall
+  const pad = L.point(80, Math.max(0, Math.min(c.top + c.bottom + 60, room)))
+  aim(map, pin, Math.min(15, Math.max(12, map.getBoundsZoom(L.latLngBounds(routeFrame(pin, others)), false, pad))), c)
+}
 /** Fits all pins when the number of pins changes (first load, a new listing, a workplace found), not when one is dragged.
  *  Also: flies to the selected listing, keeps Leaflet's size in step with its box, and reports pans made by a person. */
-function View({ points, focus, coverRef, autoRef, onUserMove }: { points: [number, number][]; focus?: [number, number]; coverRef: { current: Cover }; autoRef: { current: boolean }; onUserMove: () => void }) {
+function View({ points, focus, route, coverRef, autoRef, onUserMove, onZoom }: { points: [number, number][]; focus?: [number, number]; route?: [number, number][]; coverRef: { current: Cover }; autoRef: { current: boolean }; onUserMove: () => void; onZoom: (z: number) => void }) {
   const map = useMap()
   useEffect(() => {
     if (!points.length) return
@@ -84,13 +94,14 @@ function View({ points, focus, coverRef, autoRef, onUserMove }: { points: [numbe
   useEffect(() => {
     if (!focus) return
     autoRef.current = true
-    aim(map, focus, Math.max(map.getZoom(), 14), coverRef.current)
+    if (route) frame(map, focus, route, coverRef.current); else aim(map, focus, Math.max(map.getZoom(), 14), coverRef.current)
   }, [focus?.[0], focus?.[1]]) // eslint-disable-line react-hooks/exhaustive-deps
   // Leaflet only listens to window resizes; the split view can change the map's width without one.
   useEffect(() => { const ro = new ResizeObserver(() => map.invalidateSize()); ro.observe(map.getContainer()); return () => ro.disconnect() }, [map])
   useMapEvents({
     dragstart: () => { autoRef.current = false },
     moveend: () => { if (autoRef.current) autoRef.current = false; else onUserMove() },
+    zoomend: () => onZoom(map.getZoom()),
   })
   return null
 }
@@ -140,6 +151,7 @@ export default function MapPage() {
   const map = useRef<L.Map | null>(null)
   const autoRef = useRef(false) // true while the app itself is moving the map, so only a person's pan offers "Search this area"
   const [moved, setMoved] = useState(false)
+  const [zoom, setZoom] = useState(12)
   const [me, setMe] = useState<{ lat: number; lng: number; acc: number } | null>(null)
   const [locating, setLocating] = useState(false)
   const { lost } = useAuto()
@@ -172,6 +184,11 @@ export default function MapPage() {
   const strip = groups.flatMap(([, rs]) => rs).filter((r) => r.here)
 
   const cur = info.find((r) => r.p.id === sel)
+  // Phone: with the details open, swiping sideways walks through the listings in the list's order.
+  const ids = strip.map((r) => r.p.id)
+  const [slide, setSlide] = useState({ id: '', dir: 0 }) // which way the details slide in, only for the listing a swipe just opened
+  const step = (dir: -1 | 1) => { const id = neighbour(ids, sel, dir); if (id) { setSlide({ id, dir }); setSel(id) } }
+  const pos = cur?.here && ids.includes(sel) ? { n: ids.indexOf(sel) + 1, of: ids.length } : undefined
   // worked out only while the layer is on: about a tenth of a second, but no reason to do it every time the map is shown
   const [bestWay, setBestWay] = useState<BestWay>('train')
   const car = useCarRanges(wps, best && bestWay === 'car') // asks TomTom only while Car is chosen
@@ -188,9 +205,11 @@ export default function MapPage() {
   // set on the element directly: React owns this div's className, and the one-off 'intro' class is removed by hand (see above)
   useEffect(() => { introEl.current?.classList.toggle('has-sel', !!cur?.here) }, [cur?.here])
   const points: [number, number][] = [...info.filter((r) => r.here).map((r) => [r.p.lat!, r.p.lng!] as [number, number]), ...wps.map((w) => [w.lat!, w.lng!] as [number, number])]
+  // Stations are the busiest thing on the map, so zoomed out only the picked listing's three nearest show; the rest appear as you zoom in.
+  const close = zoom >= 14
   const shownStations = allStations ? st.stations
-    : cur ? cur.near.map((x) => x.s).concat(st.stations.filter((s) => cur.here && haversine([cur.p.lat!, cur.p.lng!], [s.lat, s.lng]) < 1500))
-      : st.stations.filter((s) => info.some((r) => r.here && haversine([r.p.lat!, r.p.lng!], [s.lat, s.lng]) < 1200))
+    : cur ? cur.near.map((x) => x.s).concat(close ? st.stations.filter((s) => cur.here && haversine([cur.p.lat!, cur.p.lng!], [s.lat, s.lng]) < 1500) : [])
+      : close ? st.stations.filter((s) => info.some((r) => r.here && haversine([r.p.lat!, r.p.lng!], [s.lat, s.lng]) < 1200)) : []
   const uniq = [...new Map(shownStations.concat(spotStations).map((s) => [s.id, s])).values()]
 
   // What covers the map on a phone: chips at the top; sheet (plus the card strip while the sheet is collapsed) at the bottom.
@@ -220,15 +239,12 @@ export default function MapPage() {
   const leg = (k: string) => { const l = lines[`${sig}|${k}`]; return typeof l === 'object' ? l : undefined }
   const line = (k: string) => leg(k)?.line
 
-  // Phone: when the sheet grows or shrinks, fit the selected pin and its workplaces (the routes) into the part of the map that is still visible.
+  // Phone: when the sheet grows or shrinks, frame the selected listing again in the part of the map that is still visible.
   useEffect(() => {
     const m = map.current
     if (!phone || !m || !cur?.here || snap === 'full') return
     autoRef.current = true
-    const { top, bottom } = coverRef.current
-    const pts: [number, number][] = [[cur.p.lat!, cur.p.lng!], ...wps.map((w): [number, number] => [w.lat!, w.lng!])]
-    const o = { paddingTopLeft: [40, top + 30] as [number, number], paddingBottomRight: [40, bottom + 30] as [number, number], maxZoom: 15 }
-    if (prefersReducedMotion()) m.fitBounds(L.latLngBounds(pts), { ...o, animate: false }); else m.flyToBounds(L.latLngBounds(pts), { ...o, duration: 0.7 })
+    frame(m, [cur.p.lat!, cur.p.lng!], wps.map((w): [number, number] => [w.lat!, w.lng!]), coverRef.current)
   }, [snap]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Tablet split: details open under the selected card, so bring that card into view when a pin is tapped.
@@ -270,7 +286,8 @@ export default function MapPage() {
   // only ask for a spot when the automatic address search cannot do it (no address, an unconfirmed one, or not found)
   const missingW = live.filter((w) => w.lat == null && (!w.address || /confirm/i.test(w.address) || lost.includes(w.name)))
 
-  const details = cur?.here && <Details key={cur.p.id} p={cur.p} wps={wps} st={st} leg={leg} onClose={() => setSel('')} inline={!desk} onMove={phone ? () => startPick('p:' + cur.p.id) : undefined} />
+  const details = cur?.here && <Details key={cur.p.id} p={cur.p} wps={wps} st={st} leg={leg} onClose={() => setSel('')} inline={!desk} onMove={phone ? () => startPick('p:' + cur.p.id) : undefined}
+    pager={phone && pos ? { ...pos, step, dir: slide.id === cur.p.id ? slide.dir : 0 } : undefined} />
   const card = ({ p, near, wd, per }: (typeof info)[0], i: number) => (
     <Fragment key={p.id}>
     <div ref={(el) => { cardEls.current[p.id] = el }} style={{ animationDelay: `${Math.min(i, 12) * 45}ms` }}
@@ -364,12 +381,12 @@ export default function MapPage() {
           <div ref={introEl} className="intro mx-mapbox h-[58dvh] min-h-[300px] overflow-hidden rounded-3xl shadow-lg ring-1 ring-black/5 lg:h-[calc(100dvh-9.5rem)]" style={{ cursor: pick ? 'crosshair' : undefined }}>
             <MapContainer ref={map} center={[3.12, 101.66]} zoom={12} minZoom={10} maxZoom={17} maxBounds={KLANG_VALLEY} maxBoundsViscosity={0.9} className="h-full w-full">
               <TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> contributors' keepBuffer={4} maxZoom={17} url={sync === 'local' ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' : '/tiles/{z}/{x}/{y}.png'} />
-              <View points={points} focus={cur?.here ? [cur.p.lat!, cur.p.lng!] : undefined} coverRef={coverRef} autoRef={autoRef} onUserMove={() => !desk && setMoved(true)} />
+              <View points={points} focus={cur?.here ? [cur.p.lat!, cur.p.lng!] : undefined} route={phone ? wps.map((w): [number, number] => [w.lat!, w.lng!]) : undefined} coverRef={coverRef} autoRef={autoRef} onUserMove={() => !desk && setMoved(true)} onZoom={setZoom} />
               {pick ? <Picker on={place} /> : plan && <Picker on={look} />}
               {cur?.here && cur.near.map(({ s }) => { const l = line('s' + s.id); return l ? <Drawn key={sig + 's' + s.id} positions={l} color={KINDS[s.kind]} weight={4} opacity={0.85} /> : <Polyline key={'f' + s.id} positions={[[cur.p.lat!, cur.p.lng!], [s.lat, s.lng]]} pathOptions={{ color: KINDS[s.kind], weight: 2, opacity: 0.4, dashArray: '3 6' }} /> })}
               {cur?.here && wps.map((w) => { const l = line('w' + w.id); return l ? <Drawn key={sig + 'w' + w.id} positions={l} color={w.color} weight={5} opacity={0.85} /> : <Polyline key={'f' + w.id} positions={[[cur.p.lat!, cur.p.lng!], [w.lat!, w.lng!]]} pathOptions={{ color: w.color, weight: 3, opacity: 0.4, dashArray: '6 8' }} /> })}
               {cur?.here && wps.map((w) => { const l = line('b' + w.id); return l ? <Drawn key={sig + 'b' + w.id} positions={l} color={w.color} weight={3} opacity={0.6} /> : null })}
-              {(allStations ? [] : uniq).map((s) => <Marker key={s.id + (spotStations.includes(s) ? '*' : '')} position={[s.lat, s.lng]} icon={stationIcon(s)} zIndexOffset={500}><Tooltip permanent={!!cur || spotStations.some((x) => x.id === s.id)} direction="right" offset={[s.kinds && s.kinds.length > 1 ? 40 : 22, 0]}>{s.name}</Tooltip><Popup><b>{s.name}</b><br />{(s.kinds ?? [s.kind]).join(' + ')}{s.lines?.length ? ' · ' + s.lines.join(', ') : ''}</Popup></Marker>)}
+              {(allStations ? [] : uniq).map((s) => <Marker key={s.id + (spotStations.includes(s) ? '*' : '')} position={[s.lat, s.lng]} icon={stationIcon(s)} zIndexOffset={500}><Tooltip permanent={(!!cur && (close || !!cur.near.some((x) => x.s.id === s.id))) || spotStations.some((x) => x.id === s.id)} direction="right" offset={[s.kinds && s.kinds.length > 1 ? 40 : 22, 0]}>{s.name}</Tooltip><Popup><b>{s.name}</b><br />{(s.kinds ?? [s.kind]).join(' + ')}{s.lines?.length ? ' · ' + s.lines.join(', ') : ''}</Popup></Marker>)}
               {plan && heat && <ImageOverlay url={heat} bounds={[[plan.grid.south, plan.grid.west], [plan.grid.north, plan.grid.east]]} opacity={0.7} interactive={false} />}
               {plan?.spots.slice(0, 5).map((s, i) => <Marker key={'best' + i} position={[s.lat, s.lng]} icon={bestIcon(i + 1)} title={`Best spot ${i + 1}`} zIndexOffset={900} eventHandlers={{ click: () => look(s.lat, s.lng, i + 1, s) }} />)}
               {tap && tapPos && <Popup ref={popRef} position={tapPos} minWidth={240} maxWidth={300} autoPanPaddingTopLeft={phone ? [12, 120] : undefined} autoPanPaddingBottomRight={phone ? [12, cover.bottom + 12] : undefined}
@@ -410,7 +427,7 @@ export default function MapPage() {
           {phone && <div ref={stripEl} className="cstrip-wrap">
             <CardStrip items={strip} selected={sel} onSelect={select} onOpen={() => setSnap('half')} onStar={star} hidden={!stripShown} />
           </div>}
-          {phone && <BottomSheet snap={snap} onSnap={setSnap} topReserve={topH} onHeights={setSh} label="Listings"
+          {phone && <BottomSheet snap={snap} onSnap={setSnap} topReserve={topH} onHeights={setSh} onSwipe={cur?.here ? step : undefined} label="Listings"
             summary={<SheetSummary count={shown.length} total={info.length} cur={cur?.p} per={cur?.per} />}>
             <div className="space-y-3">{list}</div>
           </BottomSheet>}
@@ -473,7 +490,7 @@ function Around({ p }: { p: Property }) {
 }
 
 /** The card over the map: drive, walk and train for each workplace. */
-function Details({ p, wps, st, leg, onClose, inline, onMove }: { p: Property; wps: Workplace[]; st: AppState; leg: (k: string) => Leg | undefined; onClose: () => void; inline?: boolean; onMove?: () => void }) {
+function Details({ p, wps, st, leg, onClose, inline, onMove, pager }: { p: Property; wps: Workplace[]; st: AppState; leg: (k: string) => Leg | undefined; onClose: () => void; inline?: boolean; onMove?: () => void; pager?: { n: number; of: number; step: (d: -1 | 1) => void; dir: number } }) {
   useRush() // redraw when a rush-hour time arrives
   const { toast } = useApp()
   const walkTxt = (k: string, straight: number) => { const l = leg(k); return l ? `${metres(l.m)} walk` : `${metres(straight)} straight` }
@@ -481,10 +498,15 @@ function Details({ p, wps, st, leg, onClose, inline, onMove }: { p: Property; wp
   return (
     // Desktop: the card floating over the map's corner, as before. Phones and tablets show it in the list instead
     // (top of the bottom sheet, or under the selected card), so it never hides the map.
-    <section aria-label={`Details for ${p.name || 'this listing'}`} className={inline ? 'rise rounded-3xl bg-white p-4 shadow-sm ring-1 ring-black/5'
+    <section aria-label={`Details for ${p.name || 'this listing'}`} style={{ '--dir': pager?.dir ?? 0 } as React.CSSProperties} className={inline ? 'swap rounded-3xl bg-white p-4 shadow-sm ring-1 ring-black/5'
       : 'rise absolute bottom-3 left-3 z-[1000] max-h-[66%] w-[400px] overflow-y-auto overscroll-contain rounded-3xl bg-white/95 p-4 shadow-2xl backdrop-blur-xl'}>
       <div className="mb-3 flex items-start justify-between gap-2"><div className="min-w-0"><div className="font-semibold leading-tight">{p.name}</div><div className="text-xs text-ink/60">{p.area || p.address} · {rm0(p.rent)}/mo</div></div>
-        <button className="btn shrink-0 py-0.5" onClick={onClose} aria-label="Close details">✕</button></div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {pager && pager.of > 1 && <div className="flex items-center gap-0.5 text-xs text-ink/55" role="group" aria-label="Other listings">
+            <button className="btn !px-2.5 py-0.5" disabled={pager.n <= 1} onClick={() => pager.step(-1)} aria-label="Previous listing">‹</button>
+            <span className="tabular-nums" aria-live="polite">{pager.n} of {pager.of}</span>
+            <button className="btn !px-2.5 py-0.5" disabled={pager.n >= pager.of} onClick={() => pager.step(1)} aria-label="Next listing">›</button></div>}
+          <button className="btn shrink-0 py-0.5" onClick={onClose} aria-label="Close details">✕</button></div></div>
       <div className="mb-3 flex flex-wrap gap-2">{onMove && <button className="btn py-0.5" onClick={onMove}>Move pin</button>}<button className="btn py-0.5" onClick={() => downloadReport(p, st).then(() => toast('Report saved. Open it, or print it to PDF to send around.'), () => toast('Could not make the report.', { tone: 'warn' }))}>Report</button>{link && <a className="btn py-0.5" href={link} target="_blank" rel="noreferrer">Listing ↗</a>}</div>
       <div className="space-y-3">
         {wps.map((w, wi) => {
