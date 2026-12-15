@@ -10,6 +10,22 @@ export function nextTypicalDay(now = new Date()) {
   return d.toISOString().slice(0, 10)
 }
 
+/** TomTom's free key allows only a few requests per second (about 5), and a 429 counts against you. Wraps `fetchImpl` so calls
+ *  start at least `gapMs` apart however many are asked for at once, and retries a 429 once after its Retry-After (at most 2 s). */
+export function paced(fetchImpl, gapMs = 300) {
+  let next = 0
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+  const turn = async () => { const at = Math.max(Date.now(), next); next = at + gapMs; if (at > Date.now()) await wait(at - Date.now()) }
+  return async (url, init) => {
+    await turn()
+    const r = await fetchImpl(url, init)
+    if (r.status !== 429) return r
+    await wait(Math.min(2, Number(r.headers.get('retry-after')) || 1) * 1000)
+    await turn()
+    return fetchImpl(url, init)
+  }
+}
+
 async function leg(key, from, to, when, fetchImpl) {
   const q = new URLSearchParams({ key, travelMode: 'car', routeType: 'fastest', traffic: 'true', computeTravelTimeFor: 'all', ...when })
   const r = await fetchImpl(`${BASE}${from.lat},${from.lng}:${to.lat},${to.lng}/json?${q}`, { signal: AbortSignal.timeout(10_000) })

@@ -6,7 +6,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { TABLES, csvOf, readDb, readRev, writeDb } from './db.mjs'
 import { checkListingUrl, limiter, memo, previewListing } from './preview.mjs'
-import { peakTimes, reachRanges } from './traffic.mjs'
+import { paced, peakTimes, reachRanges } from './traffic.mjs'
 import { renderShare } from './share.mjs'
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain' }
@@ -52,7 +52,8 @@ export function gate(max) {
   }
 }
 
-export function createApp({ dataDir, accessCode = '', distDir, trustProxy = false, heavyAtOnce = 2, preview = previewListing, previewContact = '', tilesDir = join(dataDir, 'tiles'), tileUserAgent = 'tile-cache-proxy/1.0', fetchTile = fetch, tileCapBytes = 100 * 1048576, tomtomKey = '', trafficTimes = {}, trafficFetch = fetch }) {
+export function createApp({ dataDir, accessCode = '', distDir, trustProxy = false, heavyAtOnce = 2, preview = previewListing, previewContact = '', tilesDir = join(dataDir, 'tiles'), tileUserAgent = 'tile-cache-proxy/1.0', fetchTile = fetch, tileCapBytes = 100 * 1048576, tomtomKey = '', trafficTimes = {}, trafficFetch = fetch, tomtomGapMs = 300 }) {
+  const tomtomFetch = paced(trafficFetch, tomtomGapMs) // one pace for every TomTom call, so rush-hour and drive-range requests share the per-second limit
   const fails = new Map() // ip -> { n, until }
   const misses = new Map() // ip -> { n, until }: how many tiles one visitor made us fetch from OpenStreetMap this hour
   const inflight = new Map() // tile file -> promise, so ten people asking for one tile cost one request
@@ -143,9 +144,12 @@ export function createApp({ dataDir, accessCode = '', distDir, trustProxy = fals
     let b; try { b = JSON.parse(await readBody(req, 2048)) } catch { return json(res, 400, { error: 'Send from and to' }) }
     const ok = (p) => p && Number.isFinite(p.lat) && Number.isFinite(p.lng) && Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180
     if (!ok(b.from) || !ok(b.to)) return json(res, 400, { error: 'Send from and to' })
-    try { json(res, 200, await peakTimes({ key: tomtomKey, from: b.from, to: b.to, fetchImpl: trafficFetch, ...trafficTimes })) }
-    catch (e) { json(res, 503, e.status === 401 || e.status === 403 ? { error: 'TomTom refused the key. Check TOMTOM_KEY in .env.', code: 'refused' } : { error: 'TomTom did not answer. It will be tried again later.', code: 'busy' }) }
+    try { json(res, 200, await peakTimes({ key: tomtomKey, from: b.from, to: b.to, fetchImpl: tomtomFetch, ...trafficTimes })) }
+    catch (e) { tomtomFailed(res, e) }
   }
+  const tomtomFailed = (res, e) => json(res, 503, e.status === 401 || e.status === 403 ? { error: 'TomTom refused the key. Check TOMTOM_KEY in .env.', code: 'refused' }
+    : e.status === 429 ? { error: 'TomTom says too many requests at once. Wait a few seconds and try again.', code: 'busy' }
+    : { error: 'TomTom did not answer. It will be tried again later.', code: 'busy' })
 
   // How far you can drive from a workplace in 15, 30... minutes at the evening rush (one TomTom request per budget). Kept nowhere, like the times above.
   async function reachRoute(req, res) {
@@ -154,8 +158,8 @@ export function createApp({ dataDir, accessCode = '', distDir, trustProxy = fals
     const p = b.from, mins = b.minutes
     if (!p || !Number.isFinite(p.lat) || !Number.isFinite(p.lng) || Math.abs(p.lat) > 90 || Math.abs(p.lng) > 180) return json(res, 400, { error: 'Send from and minutes' })
     if (!Array.isArray(mins) || !mins.length || mins.length > 6 || !mins.every((m) => Number.isInteger(m) && m >= 5 && m <= 90)) return json(res, 400, { error: 'Send from and minutes' })
-    try { json(res, 200, { ranges: await reachRanges({ key: tomtomKey, from: p, minutes: mins, leave: trafficTimes.leave, fetchImpl: trafficFetch }) }) }
-    catch (e) { json(res, 503, e.status === 401 || e.status === 403 ? { error: 'TomTom refused the key. Check TOMTOM_KEY in .env.', code: 'refused' } : { error: 'TomTom did not answer. It will be tried again later.', code: 'busy' }) }
+    try { json(res, 200, { ranges: await reachRanges({ key: tomtomKey, from: p, minutes: mins, leave: trafficTimes.leave, fetchImpl: tomtomFetch }) }) }
+    catch (e) { tomtomFailed(res, e) }
   }
 
   async function previewRoute(req, res) {
