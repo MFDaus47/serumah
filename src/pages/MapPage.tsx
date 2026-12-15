@@ -220,12 +220,15 @@ export default function MapPage() {
   const leg = (k: string) => { const l = lines[`${sig}|${k}`]; return typeof l === 'object' ? l : undefined }
   const line = (k: string) => leg(k)?.line
 
-  // Phone: when the sheet grows or shrinks, keep the selected pin in the part of the map that is still visible.
+  // Phone: when the sheet grows or shrinks, fit the selected pin and its workplaces (the routes) into the part of the map that is still visible.
   useEffect(() => {
     const m = map.current
     if (!phone || !m || !cur?.here || snap === 'full') return
     autoRef.current = true
-    aim(m, [cur.p.lat!, cur.p.lng!], m.getZoom(), coverRef.current)
+    const { top, bottom } = coverRef.current
+    const pts: [number, number][] = [[cur.p.lat!, cur.p.lng!], ...wps.map((w): [number, number] => [w.lat!, w.lng!])]
+    const o = { paddingTopLeft: [40, top + 30] as [number, number], paddingBottomRight: [40, bottom + 30] as [number, number], maxZoom: 15 }
+    if (prefersReducedMotion()) m.fitBounds(L.latLngBounds(pts), { ...o, animate: false }); else m.flyToBounds(L.latLngBounds(pts), { ...o, duration: 0.7 })
   }, [snap]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Tablet split: details open under the selected card, so bring that card into view when a pin is tapped.

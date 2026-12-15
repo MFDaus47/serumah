@@ -103,6 +103,7 @@ export function BottomSheet({ snap, onSnap, topReserve, onHeights, summary, labe
           {summary}
           <span className="sr-only">. {snap === 'full' ? 'Press to collapse' : 'Press to expand'}; arrow keys also move the panel.</span>
         </button>
+        {snap !== 'peek' && <button type="button" className="chip bsheet-min" onClick={() => { onSnap('peek'); handle.current?.focus() }}>Show map</button>}
       </div>
       {/* inert at peek: the list is off screen, so it must not be reachable with Tab or a screen reader either */}
       <div ref={body} id="bsheet-body" className="bsheet-body" inert={snap === 'peek'}>{children}</div>
