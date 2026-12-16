@@ -70,6 +70,19 @@ describe('Doc (a PDF file)', () => {
     const s = latin1(d.bytes())
     expect(s).not.toMatch(/NaN|Infinity|undefined/)
   })
+  it('draws a polyline as one path with round joins, and nothing for fewer than two points', () => {
+    const d = new Doc(), p = d.page()
+    p.polyline([[0, 0], [10, 5], [20, 0], [30, 8]], '#ff0000', 2); p.polyline([[1, 1]], '#00ff00'); p.polyline([], '#00ff00')
+    const s = latin1(d.bytes())
+    expect((s.match(/ m\n/g) ?? []).length).toBe(1); expect((s.match(/ l\n/g) ?? []).length).toBe(3); expect(s).toContain('1 J'); expect(s).toContain('1 j'); expect(s).not.toContain('0 1 0 RG')
+  })
+  it('cuts what is drawn inside a clip at the edge of its box, and leaves what comes after alone', () => {
+    const d = new Doc(), p = d.page()
+    p.clip(10, 10, 100, 50, () => p.line(0, 0, 500, 500, '#ff0000', 3))
+    p.line(1, 1, 2, 2, '#00ff00', 1)
+    const s = latin1(d.bytes()), clip = s.indexOf(' re W n'), inside = s.indexOf('1 0 0 RG'), end = s.indexOf('\nQ', inside), after = s.indexOf('0 1 0 RG')
+    expect(clip).toBeGreaterThan(-1); expect(clip).toBeLessThan(inside); expect(inside).toBeLessThan(end); expect(end).toBeLessThan(after)
+  })
   it('records the title and date, and the title is escaped too', () => {
     const s = latin1(sample().bytes())
     expect(s).toContain('/Title (Test \\(title\\))'); expect(s).toContain('/CreationDate (D:20261212100000Z)')

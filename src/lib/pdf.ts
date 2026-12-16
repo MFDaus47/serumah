@@ -122,6 +122,15 @@ export class Page {
     const s = Math.max(w / j.w, h / j.h), dw = j.w * s, dh = j.h * s
     this.ops.push(`q ${this.pt(x, y + h)} ${n(w)} ${n(h)} re W n ${n(dw)} 0 0 ${n(dh)} ${this.pt(x + (w - dw) / 2, y + (h + dh) / 2)} cm /Im${this.photos.push(j) - 1} Do Q`)
   }
+  /** Connected line segments as one path, with round joins and ends. */
+  polyline(pts: readonly (readonly [number, number])[], color: Color, width = 1) {
+    if (pts.length < 2) return
+    this.ops.push('1 J 1 j', ...pts.map(([x, y], i) => `${this.pt(x, y)} ${i ? 'l' : 'm'}`)); this.paint({ stroke: color, line: width }); this.ops.push('0 J 0 j')
+  }
+  /** Everything `draw` paints is cut off at the edge of this box. */
+  clip(x: number, y: number, w: number, h: number, draw: () => void) {
+    this.ops.push(`q ${this.pt(x, y + h)} ${n(w)} ${n(h)} re W n`); draw(); this.ops.push('Q')
+  }
   /** A clickable box that opens a web address (other kinds of link are ignored). */
   link(x: number, y: number, w: number, h: number, url: string) {
     if (/^https?:\/\//i.test(url)) this.links.push({ x, y, w, h, url })

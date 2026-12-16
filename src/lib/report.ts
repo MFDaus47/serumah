@@ -3,25 +3,28 @@
 // Only numbers the app already has are used. The rush-hour car times (TomTom) are read from the app's memory, so they appear only when they
 // have arrived this visit. This file is the one place they are written out, and it says where they came from.
 import { around, CATS, type Snapshot } from './neighbourhood'
-import { ckey, costOf, driveTone, headcount, liveWorkplaces, metres, nearestStations, rm0, safeUrl, shareOf, trainRoute } from './calc'
+import { ckey, costOf, driveTone, headcount, metres, nearestStations, rm0, safeUrl, shareOf } from './calc'
 import { KINDS, TAG } from './geo'
-import { getRush, typicalMin } from './rush'
-import { timedTrip } from './timetable'
+import { typicalMin } from './rush'
+import { hex } from './journey'
+import { BRAND, CW, drawMap, FAINT, INK, LIMIT, M, MUTED, RULE, TINT, timeline } from './reportdraw'
+import { mapTrips, tripsOf } from './reporttrips'
+import { mapArt, type MapArt } from './reportmap'
 import { Doc, fitText, jpegOf, PAGE, textWidth, wrapText } from './pdf'
 import type { AppState, Property } from '../types'
 
-const INK = '#14204a', MUTED = '#667089', FAINT = '#98a0b8', RULE = '#e4e8f4', TINT = '#f3f5ff', BRAND = '#4148bc'
-const GREEN = '#22a06b', AMBER = '#e5a10f', RED = '#e5484d', TEAL = '#2bb3a3', GOLD = '#f2a516', WAIT = '#d9ddec', CHANGE = '#aeb5cf'
-const M = 36, CW = PAGE.w - 2 * M, LIMIT = PAGE.h - 46 // page margin, content width, and where content must stop to leave room for the footer
+const GREEN = '#22a06b', AMBER = '#e5a10f', RED = '#e5484d', TEAL = '#2bb3a3', GOLD = '#f2a516'
 const min = (n: number) => `${Math.round(n)} min`
-const hex = (c: string) => (/^[0-9a-f]{6}$/i.test(c) ? `#${c}` : c) // the timetable stores line colours without the #
 const tone = (ratio: number) => (ratio <= 0.7 ? GREEN : ratio <= 1 ? AMBER : RED)
 
-/** The report as the bytes of a PDF. `snap` is the nearby-places snapshot (leave out to skip that part). */
-export function buildReport(p: Property, st: AppState, snap?: Snapshot, now = new Date()): Uint8Array {
+/**
+ * The report as the bytes of a PDF. `snap` is the nearby-places snapshot (leave out to skip that part). `art` is the street map
+ * (see reportmap.ts); without it, or when its picture cannot be used, the map is drawn schematically.
+ */
+export function buildReport(p: Property, st: AppState, snap?: Snapshot, now = new Date(), art?: MapArt): Uint8Array {
   const n = headcount(st.tenants, st.settings), c = costOf(p, st.settings, n), s = st.settings
   const has = p.lat != null && p.lng != null, room = p.arrangement === 'room'
-  const wps = liveWorkplaces(st.workplaces, st.tenants, s).filter((w) => w.lat != null && w.lng != null)
+  const trips = tripsOf(p, st), jpegArt = art && jpegOf(art.jpeg), real = art && jpegArt ? { jpeg: jpegArt, view: art.view, roads: art.roads } : undefined
   const link = safeUrl(p.url), photo = (p.photos ?? []).map((v) => jpegOf(v)).find(Boolean)
   const ratio = s.allowance > 0 ? c.perTenant / s.allowance : undefined, name = p.name || 'Listing'
   const doc = new Doc(`${name} · Serumah report`, now)
@@ -132,48 +135,59 @@ export function buildReport(p: Property, st: AppState, snap?: Snapshot, now = ne
     y = ly + 20
   }
 
-  // ── getting to work: by car and by train to each workplace, and the nearest stations
+  // ── getting to work: a schematic map, a card for each workplace (the drive, then the train journey step by step), and the nearest stations
   const near = has ? nearestStations(p as never, st.stations, 3) : []
-  // a rush-hour time belongs to the pin position it was asked for (sig), so a moved pin is not given its old time
-  const trips = has ? wps.map((w) => { const d = st.commutes[ckey(p.id, w.id, 'driving')]; return { w, d, r: d && getRush(ckey(p.id, w.id, 'driving'), d.sig) } }) : []
   const timed = trips.filter((t) => t.d), rushOn = timed.some((t) => t.r), rushed = timed.find((t) => t.r)?.r
   const longest = timed.reduce<(typeof timed)[number] | undefined>((a, b) => (!a || typicalMin(b.d!, b.r) > typicalMin(a.d!, a.r) ? b : a), undefined)
-  const ROW = 49, cc = M + 160, tc = M + 340, BAR = 92
-  need(28 + (has && wps.length ? 16 + ROW : 24)) // the heading, the column labels and the first row stay together
+  const mapH = real ? real.view.size[1] * real.view.ppp : 150
+  need(28 + (trips.length ? mapH : 24)) // the heading and a map big enough to read stay together
   heading('Getting to work')
-  const labels = () => { pg.text('Workplace', M, y + 8, { size: 8, color: MUTED }); pg.text('By car', cc, y + 8, { size: 8, color: MUTED }); pg.text('By train', tc, y + 8, { size: 8, color: MUTED }); y += 16 }
   if (!has) { pg.text('Place the pin on the map to see travel times.', M, y + 8, { size: 9, color: MUTED }); y += 24 }
-  else if (!wps.length) { pg.text('No workplaces added yet.', M, y + 8, { size: 9, color: MUTED }); y += 24 }
+  else if (!trips.length) { pg.text('No workplaces added yet.', M, y + 8, { size: 9, color: MUTED }); y += 24 }
   else {
-    labels()
-    for (const { w, d: drive, r: rush } of trips) {
-      if (need(ROW)) { heading('Getting to work, continued'); labels() }
-      const walk = st.commutes[ckey(p.id, w.id, 'walking')]
-      const o = trainRoute(p as never, w as never, st.stations), tt = o ? timedTrip(o.a.id, o.b.id, { changeMin: s.changeMin }) : null
-      const who = st.tenants.filter((t) => t.workplaceId === w.id && s.pool.includes(t.status)).map((t) => t.name).join(', ')
-      pg.rect(M, y + 5, 7, 7, { fill: hex(w.color), r: 2 }); pg.text(fitText(w.name, 9.5, true, 138), M + 12, y + 12, { size: 9.5, bold: true })
-      if (who) pg.text(fitText(who, 7.5, false, 138), M + 12, y + 23, { size: 7.5, color: MUTED })
-      if (drive) {
-        const m = typicalMin(drive, rush) // typical rush hour when TomTom has answered, else the empty-road time
-        bar(cc, y + 5, BAR, m / Math.max(60, m), driveTone(m))
-        pg.text(min(m), cc + BAR + 8, y + 12, { size: 9.5, bold: true }); if (drive.distKm) pg.text(`${drive.distKm.toFixed(1)} km`, cc + BAR + 8 + textWidth(min(m), 9.5, true) + 5, y + 12, { size: 8, color: MUTED })
-      } else pg.text('not calculated yet', cc, y + 12, { size: 8.5, color: MUTED })
-      const subs = [rush ? `Empty road ${Math.round(rush.free)} min · home ${Math.round(rush.home)} min` : rushOn && drive && 'Empty road only (no rush-hour time yet)', walk && walk.minutes <= 40 && `Walk ${min(walk.minutes)}${walk.distKm ? ` · ${walk.distKm.toFixed(1)} km` : ''}`].filter(Boolean) as string[]
-      subs.forEach((t, i) => pg.text(fitText(t, 7.5, false, 172), cc, y + 25 + i * 10.5, { size: 7.5, color: MUTED }))
-      if (o && tt) {
-        const scale = Math.max(60, tt.total) / BAR, segs: [number, string][] = tt.legs.flatMap((l, i) => [[l.wait, WAIT], [l.ride, hex(l.color)], ...(i < tt.legs.length - 1 && tt.changes ? [[tt.change / tt.changes, CHANGE]] : [])] as [number, string][])
-        pg.rect(tc, y + 5, BAR, 7, { fill: RULE, r: 2 })
-        let sx = tc; for (const [m, col] of segs) { if (m > 0) { pg.rect(sx, y + 5, Math.max(1, m / scale), 7, { fill: col }); sx += m / scale } }
-        pg.text(min(tt.total), tc + BAR + 8, y + 12, { size: 9.5, bold: true }); pg.text(`up to ${Math.round(tt.totalMax)}`, tc + BAR + 8 + textWidth(min(tt.total), 9.5, true) + 5, y + 12, { size: 8, color: MUTED })
-        let lx2 = tc
-        for (const l of tt.legs) {
-          const label = fitText(l.line, 7.5, false, Math.max(20, tc + 183 - lx2 - 10)); if (lx2 + 10 + textWidth(label, 7.5) > tc + 184) break
-          pg.rect(lx2, y + 19.5, 5.5, 5.5, { fill: hex(l.color), r: 1.5 }); pg.text(label, lx2 + 8, y + 25, { size: 7.5, color: MUTED }); lx2 += 8 + textWidth(label, 7.5) + 8
-        }
-        pg.text(fitText(`${metres(o.dA)} walk to ${o.a.name}`, 7, false, 183), tc, y + 35.5, { size: 7, color: MUTED })
-        pg.text(fitText(`${metres(o.dB)} walk from ${o.b.name}`, 7, false, 183), tc, y + 43.5, { size: 7, color: MUTED })
-      } else pg.text(o === null ? 'no train route within 2 changes' : o ? 'no timetable for these lines' : 'no station data', tc, y + 12, { size: 8.5, color: MUTED })
-      pg.line(M, y + 47, M + CW, y + 47, RULE, 0.6); y += ROW
+    const mh = real ? mapH : Math.min(210, LIMIT - y - 8)
+    drawMap(pg, { x: M, y, w: CW, h: mh }, [p.lat!, p.lng!], mapTrips(trips), real)
+    y += mh + 6
+    note(real ? `Street map © OpenStreetMap contributors. ${real.roads.some((r) => r?.length) ? 'Coloured roads are the car route to each workplace (empty roads, from the public OSRM server). ' : ''}Lines between stations are straight, not the rail route.` : 'Schematic map: real positions and scale, with straight lines between stops. It is not the road or rail route.')
+    y += 10
+
+    const P = 9, cols = Math.min(3, trips.length), W = Math.min(260, (CW - 10 * (cols - 1)) / cols)
+    const card = (t: (typeof trips)[number]) => {
+      const IW = W - 2 * P, walk = st.commutes[ckey(p.id, t.w.id, 'walking')]
+      const who = st.tenants.filter((x) => x.workplaceId === t.w.id && s.pool.includes(x.status)).map((x) => x.name).join(', ')
+      const subs = [t.r ? `Empty road ${Math.round(t.r.free)} min · home ${Math.round(t.r.home)} min` : rushOn && t.d && 'Empty road only (no rush-hour time yet)', walk && walk.minutes <= 40 && `Walk ${min(walk.minutes)}${walk.distKm ? ` · ${walk.distKm.toFixed(1)} km` : ''}`].filter(Boolean) as string[]
+      const head = who ? 36 : 26, top = head + (t.d ? 34 + subs.length * 9.5 : 22), h = top + 22 + (t.steps.length ? timeline(undefined, t.steps, 0, 0, IW) : 0) + P - 2
+      return {
+        h,
+        draw: (x: number, y0: number, rowH: number) => {
+          pg.rect(x, y0, W, rowH, { fill: TINT, r: 10 })
+          pg.rect(x + P, y0 + 10, 7, 7, { fill: hex(t.w.color), r: 2 }); pg.text(fitText(t.w.name, 9, true, IW - 12), x + P + 12, y0 + 17.5, { size: 9, bold: true })
+          if (who) pg.text(fitText(who, 7, false, IW - 12), x + P + 12, y0 + 27, { size: 7, color: MUTED })
+          const cy = y0 + head, ty = y0 + top
+          if (t.d) {
+            const m = typicalMin(t.d, t.r) // typical rush hour when TomTom has answered, else the empty-road time
+            pg.text(min(m), x + P, cy + 11, { size: 11, bold: true }); if (t.d.distKm) pg.text(`${t.d.distKm.toFixed(1)} km`, x + P + textWidth(min(m), 11, true) + 5, cy + 11, { size: 7.5, color: MUTED })
+            pg.text('By car', x + W - P, cy + 11, { size: 7, color: FAINT, align: 'right' })
+            bar(x + P, cy + 16, IW, m / Math.max(60, m), driveTone(m))
+            subs.forEach((tx, i) => pg.text(fitText(tx, 7, false, IW), x + P, cy + 33 + i * 9.5, { size: 7, color: MUTED }))
+          } else pg.text('Drive time not calculated yet', x + P, cy + 12, { size: 8, color: MUTED })
+          pg.line(x + P, ty - 3, x + W - P, ty - 3, '#dde2f2', 0.6)
+          if (t.tt) {
+            const tm = min(t.tt.total)
+            pg.text(tm, x + P, ty + 14, { size: 11, bold: true }); pg.text(`up to ${Math.round(t.tt.totalMax)}`, x + P + textWidth(tm, 11, true) + 5, ty + 14, { size: 7.5, color: MUTED })
+            pg.text('By train', x + W - P, ty + 14, { size: 7, color: FAINT, align: 'right' })
+          } else {
+            pg.text('By train', x + P, ty + 13, { size: 9, bold: true })
+            pg.text(fitText(t.o ? 'route only, no timetable' : t.o === null ? 'no route within 2 changes' : 'no station data', 7, false, IW - 46), x + P + 46, ty + 13, { size: 7, color: MUTED })
+          }
+          if (t.steps.length) timeline(pg, t.steps, x + P, ty + 22, IW)
+        },
+      }
+    }
+    for (let i = 0; i < trips.length; i += 3) {
+      const row = trips.slice(i, i + 3).map(card), rowH = Math.max(...row.map((c) => c.h))
+      if (need(rowH + 8)) heading('Getting to work, continued')
+      row.forEach((c, k) => c.draw(M + k * (W + 10), y, rowH)); y += rowH + 10
     }
     if (longest) {
       const m = typicalMin(longest.d!, longest.r)
@@ -182,7 +196,7 @@ export function buildReport(p: Property, st: AppState, snap?: Snapshot, now = ne
       pg.text(longest.r ? `typical rush hour, arriving by ${rushed!.arrive} (TomTom)` : 'empty road, no rush-hour time yet', M + CW - 11, y + 14.5, { size: 8, color: MUTED, align: 'right' })
       y += 28
     }
-    need(40); y += 2; note(`Bars run from 0 to 60 minutes. ${rushOn ? `Car times are typical weekday traffic arriving by ${rushed!.arrive} and driving home at ${rushed!.leave}, a TomTom prediction from past traffic (not live), with the empty-road time under each.` : 'Car times assume empty roads, so rush hour is slower.'} Train times come from the published weekday timetable and include waits (grey) and ${s.changeMin} min per change; "up to" is the time if you just miss a train.`)
+    need(40); y += 2; note(`Car bars run from 0 to 60 minutes. ${rushOn ? `Car times are typical weekday traffic arriving by ${rushed!.arrive} and driving home at ${rushed!.leave}, a TomTom prediction from past traffic (not live), with the empty-road time under each.` : 'Car times assume empty roads, so rush hour is slower.'} Train times come from the published weekday timetable, with waits and ${s.changeMin} min per change included; "up to" is the time if you just miss a train. Walks to and from stations are straight-line distances.`)
     y += 6
   }
   if (near.length) {
@@ -230,10 +244,11 @@ export function buildReport(p: Property, st: AppState, snap?: Snapshot, now = ne
 /** A safe file name for a listing's report. */
 export const reportName = (name: string) => `serumah-${(name || 'listing').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'listing'}.pdf`
 
-/** Builds the report and saves it as a PDF the person can open, send or print. */
-export async function downloadReport(p: Property, st: AppState) {
+/** Builds the report and saves it as a PDF the person can open, send or print. `local` is true when the app runs without a server (map tiles then come straight from OpenStreetMap). */
+export async function downloadReport(p: Property, st: AppState, local = false) {
   const snap = (await import('../data/neighbourhood.json')).default as Snapshot
-  const url = URL.createObjectURL(new Blob([buildReport(p, st, snap) as BlobPart], { type: 'application/pdf' }))
+  const art = await mapArt(p, st, local).catch(() => undefined) // no street map is fine: the report then draws its schematic one
+  const url = URL.createObjectURL(new Blob([buildReport(p, st, snap, new Date(), art) as BlobPart], { type: 'application/pdf' }))
   const a = Object.assign(document.createElement('a'), { href: url, download: reportName(p.name) })
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }
