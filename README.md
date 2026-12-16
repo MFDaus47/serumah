@@ -50,7 +50,7 @@ Refresh it with `python scripts/build-neighbourhood.py`. It sends about five sma
 
 ## Listing report
 
-The **Report** button (under ⋯ on a listing card, and in the map details) saves one listing as a single web page: cost per person, getting to each workplace (drive, walk, train), the place, the nearest stations, and the nearby lists. Open the file in a browser and print it to PDF to send around. It has no script and no outside files. It includes housemate names (who works where) but not your notes or the listing status. Rush-hour drive times are left out because they are fetched live and never stored.
+The **Report** button (under ⋯ on a listing card, and in the map details) saves one listing as a short PDF (A4, two pages) with charts: where the money goes per person, move-in costs against the allowance, getting to each workplace (drive, walk, train), the nearest stations, and what is nearby. It has no script and no outside files, and the text can be selected and searched. It includes housemate names (who works where) but not your notes or the listing status. Rush-hour drive times are left out because they are fetched live and never stored.
 
 ## Sharing a listing
 

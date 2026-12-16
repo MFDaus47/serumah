@@ -158,7 +158,7 @@ const Section = ({ children }: { children: string }) => <h3 className="sm:col-sp
 
 export default function Properties() {
   const { st, set, toast, sync } = useApp()
-  const report = (p: Property) => downloadReport(p, st).then(() => toast('Report saved. Open it, or print it to PDF to send around.'), () => toast('Could not make the report.', { tone: 'warn' }))
+  const report = (p: Property) => downloadReport(p, st).then(() => toast('Report saved as a PDF.'), () => toast('Could not make the report.', { tone: 'warn' }))
   const [shared, setShared] = useState<Record<string, string>>({}) // listing id -> share token
   useEffect(() => { if (sync !== 'local') api.shares().then(setShared).catch(() => {}) }, [sync === 'local']) // eslint-disable-line react-hooks/exhaustive-deps
   const copy = (t: string, what: string) => navigator.clipboard.writeText(shareUrl(t)).then(() => toast(what), () => window.prompt('Copy this link', shareUrl(t)))
