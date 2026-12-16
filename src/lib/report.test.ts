@@ -4,6 +4,7 @@ import stations from '../data/stations.json'
 import { seed } from './seed'
 import { buildReport, reportName } from './report'
 import { putRush } from './rush'
+import { mercatorView } from './mercator'
 import { ckey } from './calc'
 import type { Snapshot } from './neighbourhood'
 
@@ -60,10 +61,69 @@ describe('buildReport (the listing report, as a PDF)', () => {
       expect(text()).not.toContain('99 min')
     })
   })
-  it('stays short: two pages, even with six workplaces', () => {
+  describe('the map and the journeys', () => {
+    it('draws a schematic map of the listing and the workplaces, labelled as not being the road route', () => {
+      const s = st(), p = s.properties.find((x) => x.lat != null)!
+      const t = latin1(buildReport(p, s, real as Snapshot))
+      expect(t).toContain('Schematic map'); expect(t).toContain('This listing'); expect(t).toContain('not the road or rail route')
+    })
+    it('tells each train journey step by step, with straight-line walks called straight-line', () => {
+      const s = st(), p = s.properties.find((x) => x.lat != null)!
+      const t = latin1(buildReport(p, s, real as Snapshot))
+      for (const x of ['Walk to', 'Ride the', 'Get off at', 'straight line']) expect(t).toContain(x)
+      expect(t).not.toMatch(/\d (m|km) walk/) // an earlier wording that read a straight line as a walk
+    })
+    it('still tells the route where the timetable has no times for the lines (KTM and the airport line)', () => {
+      const s = st(), p = s.properties.find((x) => x.lat != null)!
+      s.workplaces = s.workplaces.filter((w) => w.id === 'wp-isianpadu')
+      const t = latin1(buildReport(p, s, real as Snapshot))
+      expect(t).toContain('no timetable'); expect(t).toContain('Ride the'); expect(t).toContain('Get off at')
+    })
+    it('has no map without a pin, and none when there is no workplace to go to', () => {
+      const s = st(), p = s.properties.find((x) => x.lat != null)!
+      expect(latin1(buildReport({ ...p, lat: undefined, lng: undefined }, s))).not.toContain('Schematic')
+      expect(latin1(buildReport(p, { ...s, workplaces: [] }))).not.toContain('Schematic')
+    })
+  })
+  describe('the street map (when the picture and the car routes have been fetched)', () => {
+    const view = mercatorView([[3.1337, 101.6866], [3.0738, 101.5183]], { w: 523.28, h: 170 }, 22)
+    const road: [number, number][] = [[3.1337, 101.6866], [3.12, 101.6], [3.0738, 101.5183]]
+    const rgbOf = (c: string) => [1, 3, 5].map((i) => +(parseInt(c.slice(i, i + 2), 16) / 255).toFixed(3)).join(' ')
+    const make = (art?: object) => { const s = st(), p = s.properties.find((x) => x.lat != null)!; return { s, p, t: latin1(buildReport(p, s, undefined, undefined, art as never)) } }
+    it('draws the picture with its credit, and stops calling the map schematic', () => {
+      const { t } = make({ jpeg, view, roads: [] })
+      expect(t).toContain('/DCTDecode'); expect(t).toContain('Street map'); expect(t).toContain('\u00a9 OpenStreetMap contributors'); expect(t).not.toContain('Schematic')
+    })
+    it('has no credit on the page when there is no street map, because then no OpenStreetMap picture is on it', () => {
+      expect(make().t).not.toContain('OpenStreetMap contributors')
+    })
+    it('draws the car route to each workplace in that workplace’s colour, and says where the routes are from', () => {
+      const { s, p } = make(), roads = s.workplaces.map(() => road)
+      const t = latin1(buildReport(p, s, undefined, undefined, { jpeg, view, roads } as never)), first = s.workplaces.find((w) => w.lat != null)!
+      const roadStroke = `${rgbOf(first.color)} RG 2.6 w` // a road is 2.6 pt wide; the dotted straight line a workplace gets without one is not
+      expect(t).toContain(roadStroke); expect(t).toContain('OSRM')
+      const bare = latin1(buildReport(p, s, undefined, undefined, { jpeg, view, roads: [] } as never))
+      expect(bare).not.toContain(roadStroke); expect(bare).not.toContain('OSRM')
+    })
+    it('cuts everything drawn on the map at its edge, so a route that wanders off cannot spill onto the page', () => {
+      const clips = (t: string) => (t.match(/re W n/g) ?? []).length
+      expect(clips(make({ jpeg, view, roads: [] }).t)).toBeGreaterThanOrEqual(2) // the picture's own crop, and the clip over the lines and labels
+      expect(clips(make().t)).toBe(0)
+    })
+    it('falls back to the schematic map when the picture cannot be used', () => {
+      const { t } = make({ jpeg: 'data:text/html;base64,AAAA', view, roads: [] })
+      expect(t).toContain('Schematic map'); expect(t).not.toContain('Street map')
+    })
+    it('still fits two pages with the street map, for the usual three workplaces', () => {
+      const s = st(), p = s.properties.find((x) => x.lat != null)!
+      expect(pages(latin1(buildReport(p, s, real as Snapshot, undefined, { jpeg, view, roads: [road, road, road] } as never)))).toBeLessThanOrEqual(2)
+    })
+  })
+  it('stays short: two pages for the usual three workplaces, three even with six', () => {
     const s = st(), p = s.properties.find((x) => x.lat != null)!
-    s.workplaces = [...s.workplaces, ...s.workplaces].map((w, i) => ({ ...w, id: `${w.id}-${i}`, name: `${w.name} ${i}` }))
     expect(pages(latin1(buildReport(p, s, real as Snapshot)))).toBeLessThanOrEqual(2)
+    s.workplaces = [...s.workplaces, ...s.workplaces].map((w, i) => ({ ...w, id: `${w.id}-${i}`, name: `${w.name} ${i}` }))
+    expect(pages(latin1(buildReport(p, s, real as Snapshot)))).toBeLessThanOrEqual(3)
   })
   it('has no route for a workplace whose housemates are not participating', () => {
     const s = st(), p = s.properties.find((x) => x.lat != null)!
