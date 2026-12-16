@@ -11,6 +11,7 @@ import { geocode, reverseArea } from '../lib/geo'
 import { LinkPrefill } from '../LinkPrefill'
 import { PinBlock } from '../map/PinPicker'
 import { useLayout } from '../lib/useLayout'
+import { pastedImages } from '../lib/paste'
 import { bestFirst, fitsOf, type Fit } from '../lib/fit'
 import { api, shareUrl } from '../lib/api'
 import { downloadReport } from '../lib/report'
@@ -27,7 +28,8 @@ function shrink(file: File): Promise<string> {
     img.onload = () => {
       const k = Math.min(1, 640 / Math.max(img.width, img.height)), c = document.createElement('canvas')
       c.width = img.width * k; c.height = img.height * k
-      c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); res(c.toDataURL('image/jpeg', 0.6))
+      const g = c.getContext('2d')!; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height)
+      g.drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); res(c.toDataURL('image/jpeg', 0.6))
     }
     img.onerror = () => rej(new Error('Not an image')); img.src = url
   })
@@ -169,6 +171,27 @@ export default function Properties() {
   const { busy, err, run } = useBusy(); const [msg, setMsg] = useState(''); const [photoBusy, setPhotoBusy] = useState(false)
   const n = headcount(st.tenants, st.settings)
   const upd = (id: string, p: Partial<Property>) => set((s) => ({ properties: s.properties.map((x) => (x.id === id ? { ...x, ...p, updatedAt: new Date().toISOString() } : x)) }))
+  // One at a time: decoding several 12-megapixel phone photos at once can run a low-end phone out of memory.
+  // Photos land after the ones already in the form, so adding (or pasting) again adds up. Returns how many were added.
+  const addPhotos = async (files: File[]) => {
+    setPhotoBusy(true)
+    const ph: string[] = []
+    for (const f of files) { try { ph.push(await shrink(f)) } catch { toast(`${f.name} is not an image this browser can read.`, { tone: 'warn' }) } }
+    setPhotoBusy(false); setEdit((cur) => (cur ? { ...cur, photos: [...cur.photos, ...ph] } : cur))
+    return ph.length
+  }
+  // Ctrl+V anywhere in the open form: right-click "Copy image" on a listing site, then paste here. Paste again for the next one.
+  useEffect(() => {
+    if (!edit) return
+    const onPaste = (e: ClipboardEvent) => {
+      const files = pastedImages(e.clipboardData, !!(e.target as Element | null)?.closest?.('input, textarea, select, [contenteditable]'))
+      if (!files.length) return
+      e.preventDefault()
+      addPhotos(files).then((n) => { if (n) toast(n === 1 ? 'Photo added.' : `${n} photos added.`) })
+    }
+    document.addEventListener('paste', onPaste)
+    return () => document.removeEventListener('paste', onPaste)
+  }, [edit === null]) // eslint-disable-line react-hooks/exhaustive-deps
   const save = () => {
     if (!edit!.name.trim()) return toast('Give the property a name first.', { tone: 'warn' })
     if (edit!.url && !safeUrl(edit!.url)) return toast('The listing link must start with http:// or https://', { tone: 'warn' })
@@ -293,18 +316,14 @@ export default function Properties() {
             <Field label="Platform"><input className="inp" list="prop-platforms" placeholder="PropertyGuru, Mudah…" value={edit.platform} onChange={(e) => setEdit({ ...edit, platform: e.target.value })} /></Field>
             <Field label="Status"><select className="inp" value={edit.status} onChange={(e) => setEdit({ ...edit, ...stage(e.target.value as Property['status']) })}>{[...TRACK, 'Rejected' as const].map((s) => <option key={s} value={s}>{STAGE[s]}</option>)}</select></Field>
             <Field label="Private notes" className="sm:col-span-3"><textarea className="inp" rows={3} value={edit.notes} onChange={(e) => setEdit({ ...edit, notes: e.target.value })} /></Field>
-            <div className="sm:col-span-3"><span className="lbl">Photos (resized and saved with the listing) or paste an image link</span>
+            <div className="sm:col-span-3"><span className="lbl">Photos (resized and saved with the listing): add files, paste an image with Ctrl+V, or paste an image link</span>
               <div className="flex flex-wrap gap-2">{edit.photos.map((ph, i) => <div key={i} className="pop relative"><img src={ph} alt={`Photo ${i + 1}`} loading="lazy" decoding="async" className="h-20 rounded-xl" /><button className="tap absolute -right-1 -top-1 grid place-items-center rounded-full bg-white/95 px-2 text-xs shadow" aria-label={`Remove photo ${i + 1}`} onClick={() => setEdit({ ...edit, photos: edit.photos.filter((_, j) => j !== i) })}>✕</button></div>)}</div>
               {/* A styled label instead of the bare file input: a proper tap target, and on phones it offers camera or gallery. */}
               <label className={`btn mt-2 ${photoBusy ? 'pointer-events-none opacity-60' : ''}`}>{photoBusy ? 'Resizing…' : '📷 Add photos'}
                 <input type="file" accept="image/*" multiple className="sr-only" onChange={async (e) => {
                   const files = [...(e.target.files ?? [])]; e.target.value = ''
                   if (!files.length) return
-                  setPhotoBusy(true)
-                  // One at a time: decoding several 12-megapixel phone photos at once can run a low-end phone out of memory.
-                  const ph: string[] = []
-                  for (const f of files) { try { ph.push(await shrink(f)) } catch { toast(`${f.name} is not an image this browser can read.`, { tone: 'warn' }) } }
-                  setPhotoBusy(false); setEdit((cur) => (cur ? { ...cur, photos: [...cur.photos, ...ph] } : cur))
+                  await addPhotos(files)
                 }} /></label>
               <input className="inp mt-2" type="url" inputMode="url" enterKeyHint="done" autoCapitalize="off" autoCorrect="off" placeholder="https://… image link, press Enter" onKeyDown={(e) => { if (e.key === 'Enter' && safeUrl(e.currentTarget.value)) { setEdit({ ...edit, photos: [...edit.photos, e.currentTarget.value] }); e.currentTarget.value = '' } }} /></div>
           </div>

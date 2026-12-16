@@ -257,8 +257,9 @@ export default function MapPage() {
     frame(m, [cur.p.lat!, cur.p.lng!], wps.map((w): [number, number] => [w.lat!, w.lng!]), coverRef.current)
   }, [snap]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Tablet split: details open under the selected card, so bring that card into view when a pin is tapped.
-  useEffect(() => { if (layout === 'split' && sel) cardEls.current[sel]?.scrollIntoView({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' }) }, [sel, layout])
+  // Clicking a pin or a card brings its card into view in the list (the details open over it on a computer, under it on a tablet).
+  // Only a click does this: moving the mouse over a pin must never scroll the list.
+  useEffect(() => { if (layout !== 'phone' && sel) cardEls.current[sel]?.scrollIntoView({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' }) }, [sel, layout])
 
   const place2 = (k: 'p' | 'w', id: string, lat: number, lng: number) => {
     set((s) => k === 'p' ? { properties: s.properties.map((p) => (p.id === id ? { ...p, lat, lng, geo: 'manual' as const } : p)) } : { workplaces: s.workplaces.map((w) => (w.id === id ? { ...w, lat, lng, geo: 'manual' as const } : w)) })
@@ -267,7 +268,7 @@ export default function MapPage() {
   const place = (lat: number, lng: number) => { const [k, id] = pick.split(':'); place2(k as 'p' | 'w', id, lat, lng); setPick('') }
   const startPick = (what: string) => { setPick(what); if (phone) setSnap('peek'); else window.scrollTo({ top: 0, behavior: 'smooth' }) }
   const select = (id: string) => setSel(id)
-  const propMarker = (p: Property) => <PropMarker key={p.id} p={p} drag={!phone} selected={sel === p.id} hot={hot === p.id} onClick={() => setSel(p.id)} onHover={(on) => hover(on ? p.id : '', true)} onDrag={(lat, lng) => place2('p', p.id, lat, lng)} />
+  const propMarker = (p: Property) => <PropMarker key={p.id} p={p} drag={!phone} selected={sel === p.id} hot={hot === p.id} onClick={() => setSel(p.id)} onHover={(on) => hover(on ? p.id : '')} onDrag={(lat, lng) => place2('p', p.id, lat, lng)} />
   const star = (id: string) => set((s) => ({ properties: s.properties.map((p) => (p.id === id ? { ...p, favourite: !p.favourite } : p)) }))
   const stageTo = (p: Property, to: PropStatus) => {
     set((s) => ({ properties: s.properties.map((x) => (x.id === p.id ? { ...x, ...stage(to), updatedAt: new Date().toISOString() } : x)) }))
@@ -275,8 +276,7 @@ export default function MapPage() {
   }
   // Desktop: the list is inert while the details cover it, so give focus back to the card that opened them.
   const closeDetails = () => { const id = sel; setSel(''); if (desk) requestAnimationFrame(() => cardEls.current[id]?.focus()) }
-  // Only with a real mouse: phones fire a fake mouseover on tap, and scrolling to the card there would yank the map off-screen.
-  const hover = (id: string, fromMap = false) => { setHot(id); if (fromMap && id && matchMedia('(hover: hover)').matches) cardEls.current[id]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) }
+  const hover = (id: string) => setHot(id) // lights up the matching card or pin, nothing more
 
   const locate = () => {
     if (!('geolocation' in navigator)) { toast('This browser cannot share your location.', { tone: 'warn' }); return }
