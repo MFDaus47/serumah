@@ -56,3 +56,13 @@ export function bestFirst<T>(items: T[], key: (t: T) => { starred: boolean; reje
     return +y.starred - +x.starred || ORDER[x.tone] - ORDER[y.tone] || x.per - y.per
   })
 }
+
+/**
+ * The verdict on each listing among the others. "Cheapest" and "shortest" are judged among the listings not rejected, and only when one
+ * stands alone. `mins` are the trips to each workplace; undefined means not looked up yet, and an empty list means no location or no workplace.
+ */
+export function fitsOf(items: { id: string; per: number; rejected: boolean; mins: (number | undefined)[] }[], allowance: number, way: 'car' | 'train'): Map<string, Fit> {
+  const longest = items.map((t) => (t.mins.length && t.mins.every((m) => m != null) ? Math.max(...(t.mins as number[])) : undefined))
+  const cheapest = uniqueMin(items.map((t) => (t.rejected ? undefined : t.per))), shortest = uniqueMin(items.map((t, i) => (t.rejected ? undefined : longest[i])))
+  return new Map(items.map((t, i) => [t.id, fitOf({ per: t.per, allowance, mins: t.mins, way, cheapest: i === cheapest, shortest: i === shortest })]))
+}

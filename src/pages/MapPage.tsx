@@ -6,7 +6,9 @@ import 'react-leaflet-cluster/dist/assets/MarkerCluster.css'
 import 'react-leaflet-cluster/dist/assets/MarkerCluster.Default.css'
 import { useApp } from '../store'
 import { useAuto } from '../lib/auto'
-import { Count, Switch, Tags } from '../ui'
+import { Count, FitLine, Switch, Tags } from '../ui'
+import { bestFirst, fitsOf } from '../lib/fit'
+import { alongMap } from '../lib/along'
 import { ckey, costOf, driveTone, haversine, headcount, liveWorkplaces, metres, mins, nearestStations, rm0, safeUrl, trainRoute, type TrainRoute } from '../lib/calc'
 import { KINDS, LINE_KIND, TAG, route } from '../lib/geo'
 import { routeFrame } from '../lib/frame'
@@ -120,8 +122,10 @@ function PropMarker({ p, selected, hot, drag, onClick, onHover, onDrag }: { p: P
   )
 }
 
-const SORTS = { near: 'Closest to workplaces', cheap: 'Cheapest per person', longest: 'Shortest longest drive', fair: 'Fairest drives' } as const
+const SORTS = { best: 'Best fit', walk: 'Along the map', near: 'Closest to workplaces', cheap: 'Cheapest per person', longest: 'Shortest longest drive', fair: 'Fairest drives' } as const
 type Sort = keyof typeof SORTS
+/** Said under the sort menu where the order needs explaining. */
+const HINT: Partial<Record<Sort, string>> = { best: 'Starred first, then best fit, then lowest price.', walk: 'Each one is the closest to the one before, so swiping walks across the map.' }
 const gmaps = (a: [number, number], b: [number, number], mode: 'transit' | 'driving' | 'walking') => `https://www.google.com/maps/dir/?api=1&origin=${a[0]},${a[1]}&destination=${b[0]},${b[1]}&travelmode=${mode}`
 
 export default function MapPage() {
@@ -136,7 +140,7 @@ export default function MapPage() {
   const [hot, setHot] = useState('')
   const [pick, setPick] = useState('')
   const [allStations, setAll] = useState(false)
-  const [sort, setSort] = useState<Sort>('near')
+  const [sort, setSort] = useState<Sort>('best')
   const [f, setF] = useState<Filters>(NO_FILTERS)
   const filter = (p: Partial<Filters>) => setF((x) => ({ ...x, ...p }))
   const [lines, setLines] = useState<Record<string, Leg | 'fail'>>({})
@@ -171,15 +175,19 @@ export default function MapPage() {
   }), [st.properties, st.workplaces, st.tenants, st.commutes, st.stations, st.settings, n, rv]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const shown = info.filter((r) => matches(r.p, f))
-  const groups = useMemo(() => {
+  // by car, as the cards on this page show it; "cheapest" and "shortest" are judged among the listings shown
+  const fits = fitsOf(shown.map((r) => ({ id: r.p.id, per: r.per, rejected: r.p.status === 'Rejected', mins: r.here ? r.wd.map((x) => x.drive && typicalMin(x.drive, x.rush)) : [] })), st.settings.allowance, 'car')
+  const groups = ((): (readonly [string, typeof info])[] => { // not memoised: `shown` is a new array every render anyway
     const by = (g: (r: (typeof info)[0]) => number | undefined) => (x: (typeof info)[0], y: (typeof info)[0]) => (g(x) ?? 1e9) - (g(y) ?? 1e9)
     const out = (rs: typeof info) => rejectedLast(rs, (r) => r.p.status === 'Rejected') // rejected places sink to the end of their list
+    if (sort === 'best') return [['', bestFirst(shown, (r) => ({ starred: r.p.favourite, rejected: r.p.status === 'Rejected', tone: fits.get(r.p.id)!.tone, per: r.per }))] as const]
+    if (sort === 'walk') return [['', alongMap(shown, (r) => ({ at: r.here ? ([r.p.lat!, r.p.lng!] as [number, number]) : undefined, rejected: r.p.status === 'Rejected' }))] as const]
     if (sort !== 'near') return [['', out([...shown].sort(by(sort === 'cheap' ? (r) => r.per : sort === 'longest' ? (r) => r.longest : (r) => r.gap)))] as const]
     const m = new Map<string, typeof info>()
     for (const r of shown) { const a = r.p.status === 'Rejected' ? 'Rejected' : !r.here ? 'Location not set yet' : r.p.area || 'No area'; m.set(a, [...(m.get(a) ?? []), r]) }
     const last = (a: string) => (a === 'Rejected' ? 2 : a.startsWith('Location') ? 1 : 0) // rejected places form the last group
     return [...m.entries()].map(([a, rs]) => [a, rs.sort((x, y) => x.total - y.total)] as const).sort(([a], [b]) => last(a) - last(b) || a.localeCompare(b))
-  }, [shown, sort])
+  })()
   // the card strip follows the list's order, so swiping and scrolling the list walk through listings the same way
   const strip = groups.flatMap(([, rs]) => rs).filter((r) => r.here)
 
@@ -288,7 +296,7 @@ export default function MapPage() {
 
   const details = cur?.here && <Details key={cur.p.id} p={cur.p} wps={wps} st={st} leg={leg} onClose={() => setSel('')} inline={!desk} onMove={phone ? () => startPick('p:' + cur.p.id) : undefined}
     pager={phone && pos ? { ...pos, step, dir: slide.id === cur.p.id ? slide.dir : 0 } : undefined} />
-  const card = ({ p, near, wd, per }: (typeof info)[0], i: number) => (
+  const card = ({ p, near, wd, per }: (typeof info)[0], i: number) => { const fit = fits.get(p.id)!; return (
     <Fragment key={p.id}>
     <div ref={(el) => { cardEls.current[p.id] = el }} style={{ animationDelay: `${Math.min(i, 12) * 45}ms` }}
       onClick={() => { const on = sel !== p.id; setSel(on ? p.id : ''); if (on && phone) setSnap('half') }} onMouseEnter={() => hover(p.id)} onMouseLeave={() => hover('')}
@@ -314,6 +322,7 @@ export default function MapPage() {
             </div>))}
           {!wd.length && <div className="text-ink/60">No workplace locations yet.</div>}
           {wd.some((x) => x.drive) && <div className="text-[10px] text-ink/40">{wd.some((x) => x.rush) ? `Empty road to typical traffic, arriving by ${wd.find((x) => x.rush)?.rush?.arrive} (a TomTom estimate).` : 'Drive times assume no traffic.'}</div>}
+          {wd.length > 0 && p.status !== 'Rejected' && <FitLine fit={fit} />}
         </div>
         <div className="mt-3 space-y-1.5 border-t border-ink/10 pt-2 text-sm">
           {near.map(({ s, d }) => { const w = st.walk[`${p.id}|${s.id}`]; return (
@@ -326,7 +335,7 @@ export default function MapPage() {
     </div>
     {/* tablet split: the details open right under the selected card instead of covering half the (narrower) map */}
     {layout === 'split' && sel === p.id && details}
-    </Fragment>)
+    </Fragment>) }
 
   const legend = (
     <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-ink/70">
@@ -344,6 +353,7 @@ export default function MapPage() {
         <select className="inp min-w-0 !py-1.5" value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort">{Object.entries(SORTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
         <input className="inp !w-28 !py-1.5" type="number" inputMode="numeric" min={0} placeholder="Max rent" value={f.maxRent} onChange={(e) => filter({ maxRent: e.target.value })} aria-label="Maximum rent" />
       </div>
+      {HINT[sort] && <p className="px-1 text-xs text-ink/50">{HINT[sort]}</p>}
       <div className="flex flex-wrap items-center gap-2">
         <label className="chip chip-sel" data-on={f.minRooms > 0 || undefined}><span aria-hidden="true">{roomsLabel(f.minRooms)}</span>
           <select aria-label="Bedrooms" value={f.minRooms} onChange={(e) => filter({ minRooms: +e.target.value })}>{[0, 1, 2, 3, 4].map((r) => <option key={r} value={r}>{roomsLabel(r)}</option>)}</select></label>

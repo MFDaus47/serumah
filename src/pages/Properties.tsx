@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useApp, uid } from '../store'
 import { type Commutes, type Property, type Furnishing, type Settings, type Workplace } from '../types'
-import { Badge, Check, confetti, Count, Empty, Field, Menu, Modal, Num, Title, useBusy } from '../ui'
+import { Badge, Check, confetti, Count, Empty, Field, FitLine, Menu, Modal, Num, Title, useBusy } from '../ui'
 import { ckey, costOf, driveTone, headcount, liveWorkplaces, metres, nearestStations, rm0, safeUrl } from '../lib/calc'
 import { getRush, range, typicalMin, useRush } from '../lib/rush'
 import { planAreas, type Plan } from '../lib/areas'
@@ -11,7 +11,7 @@ import { geocode, reverseArea } from '../lib/geo'
 import { LinkPrefill } from '../LinkPrefill'
 import { PinBlock } from '../map/PinPicker'
 import { useLayout } from '../lib/useLayout'
-import { bestFirst, fitOf, uniqueMin, type Fit } from '../lib/fit'
+import { bestFirst, fitsOf, type Fit } from '../lib/fit'
 import { api, shareUrl } from '../lib/api'
 import { downloadReport } from '../lib/report'
 
@@ -73,18 +73,14 @@ function Trips({ p, way, wps, plan }: { p: Property; way: Way; wps: Workplace[];
 }
 
 interface Row { legs: Leg[] | null; per: number; fit: Fit }
-/** The fit label with the first two reasons behind it. */
-const FitLine = ({ fit }: { fit: Fit }) => <span className="fit" data-tone={fit.tone}><b>{fit.label}</b><span className="truncate">{fit.reasons.slice(0, 2).join(' · ')}</span></span>
 /** The trips, cost and fit label of each listing. "Cheapest" and "Shortest" are judged among the listings you have not rejected. */
 function rowsOf(list: Property[], way: Way, wps: Workplace[], plan: Plan, settings: Settings, commutes: Commutes, n: number): Map<string, Row> {
   const rows = list.map((p) => {
     const legs = p.lat == null || p.lng == null ? null : legsOf(p, way, wps, plan, commutes)
-    const mins = legs?.map((l) => l.min)
-    return { p, legs, per: costOf(p, settings, n).perTenant, mins, longest: mins?.length && mins.every((m) => m != null) ? Math.max(...(mins as number[])) : undefined }
+    return { p, legs, per: costOf(p, settings, n).perTenant }
   })
-  const live = rows.map((r) => r.p.status !== 'Rejected')
-  const cheapest = uniqueMin(rows.map((r, i) => (live[i] ? r.per : undefined))), shortest = uniqueMin(rows.map((r, i) => (live[i] ? r.longest : undefined)))
-  return new Map(rows.map((r, i) => [r.p.id, { legs: r.legs, per: r.per, fit: fitOf({ per: r.per, allowance: settings.allowance, mins: r.mins ?? [], way, cheapest: i === cheapest, shortest: i === shortest }) }]))
+  const fits = fitsOf(rows.map((r) => ({ id: r.p.id, per: r.per, rejected: r.p.status === 'Rejected', mins: r.legs?.map((l) => l.min) ?? [] })), settings.allowance, way)
+  return new Map(rows.map((r) => [r.p.id, { legs: r.legs, per: r.per, fit: fits.get(r.p.id)! }]))
 }
 
 /** Phones: a short row per listing, so several fit on a screen: name, price each, a bar per workplace, and the fit label. Tap to open the full card. */

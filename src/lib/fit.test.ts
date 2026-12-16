@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bestFirst, fitOf, uniqueMin, type FitTone } from './fit'
+import { bestFirst, fitOf, fitsOf, uniqueMin, type FitTone } from './fit'
 
 const base = { per: 350, allowance: 1000, mins: [5, 9, 10], way: 'car' as const }
 
@@ -70,5 +70,25 @@ describe('bestFirst (the order of the phone list)', () => {
   it('does not change the list it is given', () => {
     const rows = [row('b', 'bad', 1), row('g', 'good', 1)]
     bestFirst(rows, (r) => r); expect(rows.map((r) => r.id)).toEqual(['b', 'g'])
+  })
+})
+
+describe('fitsOf (every listing judged against the others)', () => {
+  const item = (id: string, per: number, mins: (number | undefined)[], rejected = false) => ({ id, per, rejected, mins })
+  const reasons = (m: ReturnType<typeof fitsOf>, id: string) => m.get(id)!.reasons
+
+  it('marks the cheapest and the shortest commute among the listings that are not rejected', () => {
+    const m = fitsOf([item('a', 300, [12, 12]), item('b', 400, [6, 6]), item('gone', 100, [1, 1], true)], 1000, 'car')
+    expect(reasons(m, 'a')).toContain('Cheapest each'); expect(reasons(m, 'a')).not.toContain('Shortest commute')
+    expect(reasons(m, 'b')).toContain('Shortest commute')
+    expect(reasons(m, 'gone')).not.toContain('Cheapest each') // rejected: still judged, never the one to beat
+  })
+  it('marks nobody when two listings tie, and a listing with a trip still loading is not the shortest', () => {
+    const m = fitsOf([item('a', 300, [12]), item('b', 300, [9]), item('c', 500, [5, undefined])], 1000, 'car')
+    expect(reasons(m, 'a')).not.toContain('Cheapest each'); expect(reasons(m, 'b')).not.toContain('Cheapest each')
+    expect(reasons(m, 'b')).toContain('Shortest commute'); expect(m.get('c')!.tone).toBe('none')
+  })
+  it('gives a listing with no trips at all (no location yet) a not-enough-data verdict, not a crash', () => {
+    expect(fitsOf([item('x', 300, []), item('y', 350, [10])], 1000, 'car').get('x')!.tone).toBe('none')
   })
 })
