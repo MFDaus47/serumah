@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { parseCoords, KINDS, TAG } from './lib/geo'
 import type { Station, StationKind } from './types'
+import type { Fit } from './lib/fit'
 
 const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -35,6 +36,9 @@ export const Badge = ({ children, tone = 'slate' }: { children: ReactNode; tone?
   const t: Record<string, string> = { slate: 'bg-black/5 text-ink/70', green: 'bg-emerald-100 text-emerald-800', amber: 'bg-amber-100 text-amber-800', red: 'bg-red-100 text-red-700', indigo: 'bg-indigo-100 text-indigo-800' }
   return <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${t[tone]}`}>{children}</span>
 }
+
+/** The fit label with the first two reasons behind it. */
+export const FitLine = ({ fit }: { fit: Fit }) => <span className="fit" data-tone={fit.tone}><b>{fit.label}</b><span className="truncate">{fit.reasons.slice(0, 2).join(' · ')}</span></span>
 
 /** One coloured tag per system the station serves (LRT, MRT, …). */
 export const Tags = ({ s }: { s: Pick<Station, 'kind' | 'kinds'> }) => (
