@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { costOf, haversine, liveWorkplaces, monthsBetween, nearestStations, safeUrl, trainRoute } from './calc'
+import { costOf, haversine, liveWorkplaces, monthsBetween, nearestStations, safeUrl, shareOf, trainRoute } from './calc'
 import { areaName, parseCoords } from './geo'
 import { queries } from './auto'
 import { defaultSettings } from './seed'
@@ -16,6 +16,22 @@ describe('cost', () => {
   })
   it('does not divide a private room', () => expect(costOf({ ...p, arrangement: 'room', rent: 600 }, defaultSettings, 5).perTenant).toBe(850))
   it('splits the move-in payment', () => expect(costOf(p, defaultSettings, 5).moveInPerTenant).toBe(490))
+  it('gives each person their own share of the rent, utilities and internet', () => {
+    const c = costOf(p, { ...defaultSettings, utilities: 100, internet: 50 }, 5)
+    expect([c.rentEach, c.utilitiesEach, c.internetEach]).toEqual([300, 20, 10])
+    expect(c.rentEach + c.utilitiesEach + c.internetEach).toBeCloseTo(c.perTenant)
+  })
+  it('counts nothing extra for utilities or internet the listing includes', () => {
+    const c = costOf({ ...p, utilitiesIncluded: true, internetIncluded: true }, { ...defaultSettings, utilities: 100, internet: 50 }, 5)
+    expect([c.utilitiesEach, c.internetEach]).toEqual([0, 0])
+  })
+  it('does not divide the rent of a private room either', () => {
+    expect(costOf({ ...p, arrangement: 'room', rent: 600 }, defaultSettings, 5).rentEach).toBe(600)
+  })
+  it('shareOf is an equal share of an amount quoted for the whole place, or all of it for a room', () => {
+    expect(shareOf(p, 5, 1500)).toBe(300)
+    expect(shareOf({ ...p, arrangement: 'room' }, 5, 600)).toBe(600)
+  })
   it('measures the stay in months', () => expect(monthsBetween('2027-02-01', '2027-07-16')).toBeCloseTo(5.5, 0))
 })
 

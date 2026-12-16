@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useApp, uid } from '../store'
 import { Count, Empty, Field, Num, Title } from '../ui'
-import { costOf, headcount, monthsBetween, rm, rm0 } from '../lib/calc'
+import { costOf, headcount, monthsBetween, rm, rm0, shareOf } from '../lib/calc'
 import { comparePicks } from '../lib/progress'
 import { DataTools } from '../DataTools'
 
@@ -45,14 +45,24 @@ export default function Budget() {
         {A && prop ? (
           <div key={prop.id} className="rise flex flex-wrap items-center gap-8">
             <Gauge used={A.perTenant} allowance={s.allowance} per={A.perTenant} />
-            <div className="grid min-w-[16rem] flex-1 gap-x-8 gap-y-1 text-sm sm:grid-cols-2">
-              <Row k="Rent" v={rm(A.rent)} /><Row k="Utilities" v={prop.utilitiesIncluded ? 'included' : rm(A.utilities)} />
-              <Row k="Internet" v={prop.internetIncluded ? 'included' : rm(A.internet)} /><Row k="Whole household / month" v={rm(A.household)} bold />
-              <Row k={prop.arrangement === 'room' ? 'Per person (own room, not divided)' : `Per person (÷${n})`} v={rm(A.perTenant)} bold />
-              <Row k="Left from allowance" v={rm(A.remaining)} bold bad={A.remaining < 0} /><Row k={`Over ${A.months.toFixed(1)} months`} v={rm(A.total)} />
-              <Row k="Move-in, whole group" v={rm(A.moveIn)} /><Row k="Move-in per person" v={rm(A.moveInPerTenant)} bold />
-              {([['Security deposit', prop.depositSecurity], ['Advance rental', prop.depositAdvance], ['Utility deposit', prop.depositUtility], ['Other one-off charges', prop.otherCharges]] as [string, number][]).filter(([, v]) => v).map(([k, v]) => <Row key={k} k={k} v={rm0(v)} />)}
-              {A.months < prop.minTenancy && <div className="rounded-xl bg-amber-50 p-2 text-amber-800 sm:col-span-2">⚠ Your stay of {A.months.toFixed(1)} months is shorter than the {prop.minTenancy}-month minimum tenancy.</div>}
+            <div className="min-w-[16rem] max-w-lg flex-1 text-sm">
+              <table className="w-full">
+                <thead><tr><th scope="col" className="py-1 text-left font-normal"><span className="sr-only">Item</span></th>
+                  <th scope="col" className="py-1 pl-3 text-right text-xs font-medium text-ink/50">All {n} of you</th><th scope="col" className="py-1 pl-3 text-right text-xs font-semibold text-ink/70">Each</th></tr></thead>
+                <tbody>
+                  <Line k="Rent" all={rm(A.rentEach * n)} each={rm(A.rentEach)} />
+                  <Line k="Utilities" all={prop.utilitiesIncluded ? 'included' : rm(A.utilitiesEach * n)} each={prop.utilitiesIncluded ? 'included' : rm(A.utilitiesEach)} />
+                  <Line k="Internet" all={prop.internetIncluded ? 'included' : rm(A.internetEach * n)} each={prop.internetIncluded ? 'included' : rm(A.internetEach)} />
+                  <Line k="A month" all={rm(A.household)} each={rm(A.perTenant)} bold />
+                  <Line k="Left from allowance" each={rm(A.remaining)} bold bad={A.remaining < 0} gap />
+                  <Line k={`Over ${A.months.toFixed(1)} months`} all={rm(A.total * n)} each={rm(A.total)} />
+                  <tr><th scope="colgroup" colSpan={3} className="pb-1 pt-4 text-left text-xs font-medium text-ink/50">To pay when you move in</th></tr>
+                  {([['Security deposit', prop.depositSecurity], ['Advance rental', prop.depositAdvance], ['Utility deposit', prop.depositUtility], ['Other one-off charges', prop.otherCharges]] as [string, number][]).filter(([, v]) => v).map(([k, v]) => <Line key={k} k={k} all={rm0(shareOf(prop, n, v) * n)} each={rm0(shareOf(prop, n, v))} />)}
+                  <Line k="Total move-in" all={rm(A.moveIn)} each={rm(A.moveInPerTenant)} bold />
+                </tbody>
+              </table>
+              {prop.arrangement === 'room' && <p className="mt-2 text-xs text-ink/50">A private room is priced for one person, so nothing is divided.</p>}
+              {A.months < prop.minTenancy && <div className="mt-2 rounded-xl bg-amber-50 p-2 text-amber-800">⚠ Your stay of {A.months.toFixed(1)} months is shorter than the {prop.minTenancy}-month minimum tenancy.</div>}
             </div>
           </div>) : <Empty icon="🧮">{st.properties.length ? 'Pick a place to see what it costs each of you.' : 'Add a listing first.'}</Empty>}
       </div>
@@ -102,5 +112,8 @@ export default function Budget() {
     </div>
   )
 }
-const Row = ({ k, v, bold, bad }: { k: string; v: string; bold?: boolean; bad?: boolean }) => (
-  <div className={`flex justify-between gap-3 border-b border-black/5 py-1 ${bold ? 'font-semibold' : ''} ${bad ? 'text-red-600' : ''}`}><span>{k}</span><span className="tabular-nums">{v}</span></div>)
+/** One row of the cost table: the amount for all of you, and what each person pays. */
+const Line = ({ k, all, each, bold, bad, gap }: { k: string; all?: string; each: string; bold?: boolean; bad?: boolean; gap?: boolean }) => (
+  <tr className={`border-b border-black/5 ${bold ? 'font-semibold' : ''} ${bad ? 'text-red-600' : ''} ${gap ? '[&>*]:pt-4' : ''}`}>
+    <th scope="row" className={`py-1 text-left ${bold ? 'font-semibold' : 'font-normal'}`}>{k}</th>
+    <td className="py-1 pl-3 text-right tabular-nums text-ink/55">{all ?? ''}</td><td className="py-1 pl-3 text-right tabular-nums">{each}</td></tr>)

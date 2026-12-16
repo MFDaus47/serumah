@@ -116,23 +116,28 @@ export function liveWorkplaces<W extends { id: string; active: boolean }>(workpl
 
 export interface Cost {
   rent: number; utilities: number; internet: number; household: number; perTenant: number
+  /** What one person pays of the rent, utilities and internet on their own (they add up to perTenant). */
+  rentEach: number; utilitiesEach: number; internetEach: number
   remaining: number; months: number; total: number; moveIn: number; moveInPerTenant: number; count: number
 }
+/** What one person pays of an amount quoted for the place: an equal share, or all of it for a private room (which is quoted per tenant). */
+export const shareOf = (p: Property, count: number, amount: number) => (p.arrangement === 'room' ? amount : amount / count)
 /** Equal split of whole-unit costs. A 'room' listing is priced per tenant (not divided). */
 export function costOf(p: Property, s: Settings, count: number): Cost {
   const utilities = p.utilitiesIncluded ? 0 : p.utilities ?? s.utilities
   const internet = p.internetIncluded ? 0 : p.internet ?? s.internet
   const household = p.rent + utilities + internet
   const room = p.arrangement === 'room'
-  const perTenant = room ? household : household / count
+  const perTenant = shareOf(p, count, household)
   const start = p.available && p.available > s.start ? p.available : s.start
   const months = monthsBetween(start, s.end)
   const moveInUnit = p.depositSecurity + p.depositAdvance + p.depositUtility + p.otherCharges
   const moveIn = room ? moveInUnit * count : moveInUnit
   return {
     rent: p.rent, utilities, internet, household: room ? household * count : household, perTenant,
+    rentEach: shareOf(p, count, p.rent), utilitiesEach: shareOf(p, count, utilities), internetEach: shareOf(p, count, internet),
     remaining: s.allowance - perTenant, months, total: perTenant * months, moveIn,
-    moveInPerTenant: room ? moveInUnit : moveInUnit / count, count,
+    moveInPerTenant: shareOf(p, count, moveInUnit), count,
   }
 }
 
