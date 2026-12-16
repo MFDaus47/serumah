@@ -31,7 +31,7 @@ npm start          # http://localhost:3000
 
 By default drive times assume empty roads. If you set `TOMTOM_KEY` in `.env` (a free key from developer.tomtom.com, no card), the server asks TomTom's Routing API for the typical drive on an ordinary weekday: arriving by `TRAFFIC_ARRIVE` (default 08:00) and driving home at `TRAFFIC_LEAVE` (default 18:00). The app then shows the range, for example "15 to 29 min" (empty road to typical rush hour). These are predictions from past traffic, not live traffic.
 
-TomTom's terms forbid storing or caching its results, so these times are never written to the CSV files, the server or browser storage. They are fetched again on each visit (2 requests per trip), which TomTom's free plan covers many times over. Without a key, nothing changes.
+TomTom's terms forbid storing or caching its results, so these times are never written to the CSV files, the server or browser storage. They are fetched again on each visit (2 requests per trip), which TomTom's free plan covers many times over. Without a key, nothing changes. One deliberate exception: the PDF **Report** prints the rush-hour times that have arrived this visit (marked as TomTom's), because the group wanted them in the summary. A saved PDF is a copy that outlives the visit, so if TomTom's terms worry you, delete the `getRush` lines in `src/lib/report.ts`.
 
 **Best areas by car.** With the same key, the Best areas layer on the Map has a Train | Car switch. Car asks TomTom's Reachable Range API how far you can drive from each workplace in 15, 30, 45 and 60 minutes, leaving at `TRAFFIC_LEAVE` (default 18:00) on a typical weekday, and colours where every counted workplace is within reach. That is 4 requests per workplace each time you open the Map and choose Car (not on Train, and not again when you switch back). Like the times above, nothing is stored. Times are the nearest 15-minute step, not exact minutes.
 
@@ -50,7 +50,7 @@ Refresh it with `python scripts/build-neighbourhood.py`. It sends about five sma
 
 ## Listing report
 
-The **Report** button (under ⋯ on a listing card, and in the map details) saves one listing as a short PDF (A4, two pages) with charts: where the money goes per person, move-in costs against the allowance, getting to each workplace (drive, walk, train), the nearest stations, and what is nearby. It has no script and no outside files, and the text can be selected and searched. It includes housemate names (who works where) but not your notes or the listing status. Rush-hour drive times are left out because they are fetched live and never stored.
+The **Report** button (under ⋯ on a listing card, and in the map details) saves one listing as a short PDF (A4, two pages) with charts: where the money goes per person, move-in costs against the allowance, getting to each workplace (drive, walk, train), the nearest stations, and what is nearby. It has no script and no outside files, and the text can be selected and searched. It includes housemate names (who works where) but not your notes or the listing status. Car times are the typical rush-hour ones from TomTom when they have arrived, with the longest drive called out; otherwise the empty-road times.
 
 ## Sharing a listing
 

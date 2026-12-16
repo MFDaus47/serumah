@@ -3,6 +3,8 @@ import real from '../data/neighbourhood.json'
 import stations from '../data/stations.json'
 import { seed } from './seed'
 import { buildReport, reportName } from './report'
+import { putRush } from './rush'
+import { ckey } from './calc'
 import type { Snapshot } from './neighbourhood'
 
 // the seed's workplaces are located by the app when it runs, and stations are bundled separately, so give both here
@@ -27,6 +29,36 @@ describe('buildReport (the listing report, as a PDF)', () => {
     const t = latin1(buildReport(p, s, real as Snapshot))
     expect(t).toContain('0.835 0 0.196 rg') // Kelana Jaya Line, D50032
     expect(t).toContain('0.518 0.741 0 rg') // KL Monorail Line, 84bd00
+  })
+  describe('car times from TomTom (kept in memory by the app, so only there when they have arrived)', () => {
+    const now = '2026-12-12T00:00:00Z'
+    // the rush store lives for the whole test file, so each test gets its own pin position signature and cannot see another's times
+    const withDrives = (tag: string) => {
+      const s = st(), p = s.properties.find((x) => x.lat != null)!
+      for (const [w, min] of [['wp-cimb', 14], ['wp-ctc', 38], ['wp-isianpadu', 22]] as const) s.commutes[ckey(p.id, w, 'driving')] = { minutes: min, distKm: min / 2, source: 'routing', updatedAt: now, sig: `${tag}-${w}` }
+      const put = (w: string, toWork: number, home: number, sig = `${tag}-${w}`) => putRush(ckey(p.id, w, 'driving'), sig, { toWork, free: 10, home, homeFree: 12, arrive: '08:00', leave: '18:00' })
+      return { s, p, put, text: () => latin1(buildReport(p, s, real as Snapshot)) }
+    }
+    it('shows the typical rush-hour time, the empty-road time, the drive home and who it came from', () => {
+      const { put, text } = withDrives('a'); put('wp-ctc', 57, 61)
+      const t = text()
+      expect(t).toContain('(57 min)'); expect(t).toContain('Empty road 10'); expect(t).toContain('home 61'); expect(t).toContain('TomTom'); expect(t).toContain('08:00')
+      expect(t).toContain('Empty road only') // the other workplaces have no rush-hour time yet, and must not read as if they did
+    })
+    it('names the longest drive, by rush hour where known', () => {
+      const { put, text } = withDrives('b') // empty-road times are 14, 38 and 22, so CTC is the longest until CIMB's rush hour (45) overtakes it
+      expect(text()).toContain('Longest drive'); expect(text()).toContain('38 min to CTC Global')
+      put('wp-cimb', 45, 50)
+      expect(text()).toContain('45 min to Menara CIMB'); expect(text()).not.toContain('38 min to CTC Global')
+    })
+    it('falls back to the empty-road time, and says nothing about TomTom, when no rush-hour time has arrived', () => {
+      const t = withDrives('c').text()
+      expect(t).toContain('Longest drive'); expect(t).toContain('empty roads'); expect(t).not.toContain('TomTom')
+    })
+    it('does not use a time stored under an old pin position', () => {
+      const { put, text } = withDrives('d'); put('wp-ctc', 99, 99, 'an-old-position')
+      expect(text()).not.toContain('99 min')
+    })
   })
   it('stays short: two pages, even with six workplaces', () => {
     const s = st(), p = s.properties.find((x) => x.lat != null)!
