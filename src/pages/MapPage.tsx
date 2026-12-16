@@ -517,7 +517,7 @@ function Details({ p, wps, st, leg, onClose, inline, onMove, pager }: { p: Prope
             <span className="tabular-nums" aria-live="polite">{pager.n} of {pager.of}</span>
             <button className="btn !px-2.5 py-0.5" disabled={pager.n >= pager.of} onClick={() => pager.step(1)} aria-label="Next listing">›</button></div>}
           <button className="btn shrink-0 py-0.5" onClick={onClose} aria-label="Close details">✕</button></div></div>
-      <div className="mb-3 flex flex-wrap gap-2">{onMove && <button className="btn py-0.5" onClick={onMove}>Move pin</button>}<button className="btn py-0.5" onClick={() => downloadReport(p, st).then(() => toast('Report saved. Open it, or print it to PDF to send around.'), () => toast('Could not make the report.', { tone: 'warn' }))}>Report</button>{link && <a className="btn py-0.5" href={link} target="_blank" rel="noreferrer">Listing ↗</a>}</div>
+      <div className="mb-3 flex flex-wrap gap-2">{onMove && <button className="btn py-0.5" onClick={onMove}>Move pin</button>}<button className="btn py-0.5" onClick={() => downloadReport(p, st).then(() => toast('Report saved as a PDF.'), () => toast('Could not make the report.', { tone: 'warn' }))}>Report</button>{link && <a className="btn py-0.5" href={link} target="_blank" rel="noreferrer">Listing ↗</a>}</div>
       <div className="space-y-3">
         {wps.map((w, wi) => {
           const d = st.commutes[ckey(p.id, w.id, 'driving')], rush = getRush(ckey(p.id, w.id, 'driving'), d?.sig), wk = st.commutes[ckey(p.id, w.id, 'walking')], o = trainRoute(p, w, st.stations), tt = o ? timedTrip(o.a.id, o.b.id, { changeMin: st.settings.changeMin }) : null
