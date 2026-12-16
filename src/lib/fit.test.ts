@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fitOf, uniqueMin } from './fit'
+import { bestFirst, fitOf, uniqueMin, type FitTone } from './fit'
 
 const base = { per: 350, allowance: 1000, mins: [5, 9, 10], way: 'car' as const }
 
@@ -52,5 +52,23 @@ describe('uniqueMin (who is cheapest or shortest)', () => {
     expect(uniqueMin([310, 310, 400])).toBe(-1)
     expect(uniqueMin([310, undefined])).toBe(-1)
     expect(uniqueMin([])).toBe(-1)
+  })
+})
+
+describe('bestFirst (the order of the phone list)', () => {
+  const row = (id: string, tone: FitTone, per: number, starred = false, rejected = false) => ({ id, tone, per, starred, rejected })
+  const order = (rows: ReturnType<typeof row>[]) => bestFirst(rows, (r) => r).map((r) => r.id)
+  it('puts starred first, then good, okay, not enough data, a stretch', () => {
+    expect(order([row('stretch', 'bad', 300), row('none', 'none', 300), row('ok', 'ok', 300), row('good', 'good', 300), row('star', 'bad', 900, true)])).toEqual(['star', 'good', 'ok', 'none', 'stretch'])
+  })
+  it('puts the cheaper one first when the fit is the same, and keeps the given order on a full tie', () => {
+    expect(order([row('a', 'good', 500), row('b', 'good', 400), row('c', 'good', 400)])).toEqual(['b', 'c', 'a'])
+  })
+  it('keeps rejected listings last, starred or not, in the order they came', () => {
+    expect(order([row('r1', 'good', 100, true, true), row('x', 'bad', 900), row('r2', 'good', 100, false, true)])).toEqual(['x', 'r1', 'r2'])
+  })
+  it('does not change the list it is given', () => {
+    const rows = [row('b', 'bad', 1), row('g', 'good', 1)]
+    bestFirst(rows, (r) => r); expect(rows.map((r) => r.id)).toEqual(['b', 'g'])
   })
 })

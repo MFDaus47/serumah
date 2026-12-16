@@ -11,7 +11,7 @@ import { geocode, reverseArea } from '../lib/geo'
 import { LinkPrefill } from '../LinkPrefill'
 import { PinBlock } from '../map/PinPicker'
 import { useLayout } from '../lib/useLayout'
-import { fitOf, uniqueMin, type Fit } from '../lib/fit'
+import { bestFirst, fitOf, uniqueMin, type Fit } from '../lib/fit'
 import { api, shareUrl } from '../lib/api'
 import { downloadReport } from '../lib/report'
 
@@ -73,7 +73,9 @@ function Trips({ p, way, wps, plan }: { p: Property; way: Way; wps: Workplace[];
 }
 
 interface Row { legs: Leg[] | null; per: number; fit: Fit }
-/** Phones: the trips, cost and fit label of each listing. "Cheapest" and "Shortest" are judged among the listings you have not rejected. */
+/** The fit label with the first two reasons behind it. */
+const FitLine = ({ fit }: { fit: Fit }) => <span className="fit" data-tone={fit.tone}><b>{fit.label}</b><span className="truncate">{fit.reasons.slice(0, 2).join(' · ')}</span></span>
+/** The trips, cost and fit label of each listing. "Cheapest" and "Shortest" are judged among the listings you have not rejected. */
 function rowsOf(list: Property[], way: Way, wps: Workplace[], plan: Plan, settings: Settings, commutes: Commutes, n: number): Map<string, Row> {
   const rows = list.map((p) => {
     const legs = p.lat == null || p.lng == null ? null : legsOf(p, way, wps, plan, commutes)
@@ -105,7 +107,7 @@ function CompactRow({ p, row, way, hasPlaces, onOpen, onStar }: { p: Property; r
                 <span className="bar">{l.min != null && <i style={{ width: `${Math.min(100, (l.min / 60) * 100)}%`, background: tone(l.min) }} />}</span>
                 <b>{l.min != null ? `${Math.round(l.min)}m` : '…'}</b></span>)}
             </span>}
-            <span className="fit" data-tone={row.fit.tone}><b>{row.fit.label}</b><span className="truncate">{row.fit.reasons.slice(0, 2).join(' · ')}</span></span></>)}
+            <FitLine fit={row.fit} /></>)}
       </button>
       <button className={`star mr-1 ${p.favourite ? 'on' : ''}`} aria-label={p.favourite ? `Remove star from ${p.name}` : `Star ${p.name}`} aria-pressed={p.favourite} onClick={onStar}>{p.favourite ? '★' : '☆'}</button>
     </article>)
@@ -191,8 +193,10 @@ export default function Properties() {
   const wps = liveWorkplaces(st.workplaces, st.tenants, st.settings).filter((w) => w.lat != null)
   // the Best areas scoring without its map grid: train door to door from each listing to every workplace
   const plan = useMemo(() => planAreas(st, undefined, false), [st.stations, st.workplaces, st.tenants, st.settings]) // eslint-disable-line react-hooks/exhaustive-deps
-  useRush() // the phone rows' fit labels follow rush-hour drive times as they arrive
-  const rows = phone ? rowsOf(list, way, wps, plan, st.settings, st.commutes, n) : null
+  useRush() // the fit labels follow rush-hour drive times as they arrive
+  const rows = rowsOf(list, way, wps, plan, st.settings, st.commutes, n)
+  // the list sorts itself: starred, then best fit, then cheapest (the fit label on each listing says why it sits where it does)
+  const shown = bestFirst(list, (p) => ({ starred: p.favourite, rejected: p.status === 'Rejected', tone: rows.get(p.id)!.fit.tone, per: rows.get(p.id)!.per }))
   const demoCount = st.properties.filter((p) => p.demo).length
   const near = edit ? nearestStations(edit, st.stations) : []
 
@@ -217,11 +221,13 @@ export default function Properties() {
         <div className="hscroll" role="group" aria-label="Show">{[['', 'All'], ['★', 'Starred'], ...[...TRACK, 'Rejected' as const].map((s) => [s, STAGE[s]])].map(([v, l]) => <button key={v} className="chip" aria-pressed={stat === v} onClick={() => setStat(v)}>{l}</button>)}</div>
       </div>
       <div className="mb-3"><WayToggle way={way} setWay={setWay} /></div>
+      {list.length > 1 && <p className="mb-3 text-xs text-ink/50">Starred first, then best fit, then lowest price.</p>}
       {!list.length && <Empty icon="🔑">{st.properties.length ? 'Nothing matches. Try another search or show All.' : 'No listings yet. Add one by hand, or paste a PropertyGuru link to fill in what the listing shares.'}</Empty>}
       <div className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
-        {list.map((p, i) => {
+        {shown.map((p, i) => {
           const c = costOf(p, st.settings, n), link = safeUrl(p.url), rej = p.status === 'Rejected', step = TRACK.indexOf(p.status)
-          if (rows && !open.includes(p.id)) return <CompactRow key={p.id} p={p} row={rows.get(p.id)!} way={way} hasPlaces={way === 'car' ? wps.length > 0 : plan.used.length > 0} onOpen={() => toggle(p.id)} onStar={() => upd(p.id, { favourite: !p.favourite })} />
+          const row = rows.get(p.id)!
+          if (phone && !open.includes(p.id)) return <CompactRow key={p.id} p={p} row={row} way={way} hasPlaces={way === 'car' ? wps.length > 0 : plan.used.length > 0} onOpen={() => toggle(p.id)} onStar={() => upd(p.id, { favourite: !p.favourite })} />
           return (
             <article key={p.id} className={`card rise space-y-3 ${rej ? 'is-out' : ''}`} style={{ animationDelay: `${Math.min(i, 9) * 40}ms` }}>
               <div className="flex items-start gap-3">
@@ -234,7 +240,7 @@ export default function Properties() {
                 <button className={`star ${p.favourite ? 'on' : ''}`} aria-label={p.favourite ? `Remove star from ${p.name}` : `Star ${p.name}`} aria-pressed={p.favourite} onClick={() => upd(p.id, { favourite: !p.favourite })}>{p.favourite ? '★' : '☆'}</button>
               </div>
               <div className="flex items-baseline gap-2"><span className="stat-sm"><Count value={c.perTenant} format={rm0} /></span><span className="text-sm text-ink/55">each a month{p.arrangement === 'room' ? ' (own room)' : `, ${rm0(c.household)} in total`}</span></div>
-              <Trips p={p} way={way} wps={wps} plan={plan} />
+              <div><Trips p={p} way={way} wps={wps} plan={plan} />{!rej && p.lat != null && row.legs && <FitLine fit={row.fit} />}</div>
               {rej ? <div className="flex items-center gap-2 text-sm text-ink/60">Rejected<button className="btn btn-quiet" onClick={() => upd(p.id, stage(p.contacted ? (p.viewed ? 'Viewed' : 'Contacted') : 'Considering'))}>Bring back</button></div>
                 : <div className="track" role="radiogroup" aria-label={`How far ${p.name} has got`}>
                   {TRACK.map((s, k) => <button key={s} role="radio" aria-checked={s === p.status} data-done={k <= step || undefined} onClick={(e) => { upd(p.id, stage(s)); if (s === 'Selected') { const r = e.currentTarget.getBoundingClientRect(); confetti(r.left + r.width / 2, r.top) } }}>{STAGE[s]}</button>)}
