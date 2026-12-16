@@ -3,12 +3,12 @@
 // Only numbers the app already has are used. The rush-hour car times (TomTom) are read from the app's memory, so they appear only when they
 // have arrived this visit. This file is the one place they are written out, and it says where they came from.
 import { around, CATS, type Snapshot } from './neighbourhood'
-import { ckey, costOf, driveTone, headcount, metres, nearestStations, rm0, safeUrl, shareOf } from './calc'
+import { ckey, costOf, driveTone, headcount, metres, rm0, safeUrl, shareOf } from './calc'
 import { KINDS, TAG } from './geo'
 import { typicalMin } from './rush'
 import { hex } from './journey'
-import { BRAND, CW, drawMap, FAINT, INK, LIMIT, M, MUTED, RULE, TINT, timeline } from './reportdraw'
-import { mapTrips, tripsOf } from './reporttrips'
+import { BRAND, CW, drawKey, drawMap, FAINT, INK, LIMIT, M, MUTED, RULE, TINT, timeline } from './reportdraw'
+import { mapTrips, nearOf, tripsOf } from './reporttrips'
 import { mapArt, type MapArt } from './reportmap'
 import { Doc, fitText, jpegOf, PAGE, textWidth, wrapText } from './pdf'
 import type { AppState, Property } from '../types'
@@ -136,19 +136,21 @@ export function buildReport(p: Property, st: AppState, snap?: Snapshot, now = ne
   }
 
   // ── getting to work: a schematic map, a card for each workplace (the drive, then the train journey step by step), and the nearest stations
-  const near = has ? nearestStations(p as never, st.stations, 3) : []
+  const near = nearOf(p, st), maps = mapTrips(trips), roadsOn = !!real?.roads.some((r) => r?.length)
+  const keyH = trips.length ? drawKey(undefined, 0, 0, CW, maps, { roads: roadsOn }) + 6 : 0
   const timed = trips.filter((t) => t.d), rushOn = timed.some((t) => t.r), rushed = timed.find((t) => t.r)?.r
   const longest = timed.reduce<(typeof timed)[number] | undefined>((a, b) => (!a || typicalMin(b.d!, b.r) > typicalMin(a.d!, a.r) ? b : a), undefined)
   const mapH = real ? real.view.size[1] * real.view.ppp : 150
-  need(28 + (trips.length ? mapH : 24)) // the heading and a map big enough to read stay together
+  need(28 + (trips.length ? mapH + keyH : 24)) // the heading, the map and its key stay together
   heading('Getting to work')
   if (!has) { pg.text('Place the pin on the map to see travel times.', M, y + 8, { size: 9, color: MUTED }); y += 24 }
   else if (!trips.length) { pg.text('No workplaces added yet.', M, y + 8, { size: 9, color: MUTED }); y += 24 }
   else {
-    const mh = real ? mapH : Math.min(210, LIMIT - y - 8)
-    drawMap(pg, { x: M, y, w: CW, h: mh }, [p.lat!, p.lng!], mapTrips(trips), real)
-    y += mh + 6
-    note(real ? `Street map © OpenStreetMap contributors. ${real.roads.some((r) => r?.length) ? 'Coloured roads are the car route to each workplace (empty roads, from the public OSRM server). ' : ''}Lines between stations are straight, not the rail route.` : 'Schematic map: real positions and scale, with straight lines between stops. It is not the road or rail route.')
+    const mh = real ? mapH : Math.min(210, LIMIT - y - 8 - keyH - 12)
+    drawMap(pg, { x: M, y, w: CW, h: mh }, [p.lat!, p.lng!], maps, near.map((n) => n.s), real)
+    y += mh + 4; y += drawKey(pg, M, y, CW, maps, { roads: roadsOn }) + 6
+    const badges = near.length ? ' Badges mark the nearest stations, by straight-line distance.' : ''
+    note(real ? `Street map © OpenStreetMap contributors.${roadsOn ? ' Coloured roads are the car route to each workplace (empty roads, from the public OSRM server).' : ''}${badges}` : `Schematic map: real positions and scale, with no streets or routes.${badges}`)
     y += 10
 
     const P = 9, cols = Math.min(3, trips.length), W = Math.min(260, (CW - 10 * (cols - 1)) / cols)
@@ -215,16 +217,21 @@ export function buildReport(p: Property, st: AppState, snap?: Snapshot, now = ne
   // ── around here: how many places of each kind are within 500 m, and the nearest by name
   const a = snap && has ? around(snap, p.lat!, p.lng!) : null
   if (a) {
-    need(28 + CATS.length * 25 + 30)
+    // the three nearest named places of each kind, one to a line in the right-hand column; a long name goes on to a second line and is never cut
+    const COL = 175, rows = CATS.map(([k, label]) => {
+      const x2 = a[k], lines = x2.list.slice(0, 3).flatMap((x3) => { const d = metres(x3.m), ls = wrapText(x3.name, 8, false, COL - textWidth(` ${d}`, 8)); ls[ls.length - 1] += ` ${d}`; return ls })
+      if (!lines.length) lines.push(x2.nearest != null ? `Nearest ${metres(x2.nearest)}` : 'None mapped nearby')
+      return { k, label, lines, h: Math.max(25, 14 + lines.length * 9.5) }
+    })
+    need(28 + rows.reduce((n, r) => n + r.h, 0) + 30)
     heading('Around here')
     const top = Math.max(8, ...CATS.map(([k]) => a[k].count)), bx = M + 128, BW = 120
-    for (const [k, label] of CATS) {
-      const x2 = a[k], list = x2.list.slice(0, 2)
+    for (const { k, label, lines, h } of rows) {
+      const x2 = a[k]
       pg.text(label, M, y + 11, { size: 9.5 }); bar(bx, y + 4.5, BW, x2.count / top, BRAND)
       pg.text(x2.count ? String(x2.count) : 'None', bx + BW + 9, y + 11, { size: 9.5, bold: true }); pg.text('within 500 m', bx + BW + 9 + textWidth(x2.count ? String(x2.count) : 'None', 9.5, true) + 4, y + 11, { size: 8, color: MUTED })
-      const names = list.length ? list.map((x3) => `${x3.name} ${metres(x3.m)}`).join(' · ') : x2.nearest != null ? `Nearest ${metres(x2.nearest)}` : 'None mapped nearby'
-      pg.text(fitText(names, 8, false, 175), M + CW, y + 11, { size: 8, color: MUTED, align: 'right' })
-      pg.line(M, y + 20, M + CW, y + 20, RULE, 0.6); y += 25
+      lines.forEach((ln, n) => pg.text(ln, M + CW, y + 11 + n * 9.5, { size: 8, color: MUTED, align: 'right' }))
+      pg.line(M, y + h - 5, M + CW, y + h - 5, RULE, 0.6); y += h
     }
     y += 4; note(`Straight-line distances, not walking. Only places mapped in OpenStreetMap appear (© OpenStreetMap contributors, ODbL; snapshot from ${snap!.fetched}), so a short list can mean unmapped.`)
     y += 6

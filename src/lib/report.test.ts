@@ -5,8 +5,8 @@ import { seed } from './seed'
 import { buildReport, reportName } from './report'
 import { putRush } from './rush'
 import { mercatorView } from './mercator'
-import { ckey } from './calc'
-import type { Snapshot } from './neighbourhood'
+import { ckey, metres } from './calc'
+import { around, CATS, type Snapshot } from './neighbourhood'
 
 // the seed's workplaces are located by the app when it runs, and stations are bundled separately, so give both here
 const at: Record<string, [number, number]> = { 'wp-cimb': [3.1337, 101.6866], 'wp-ctc': [3.1048, 101.6378], 'wp-isianpadu': [3.0738, 101.5183] }
@@ -62,10 +62,22 @@ describe('buildReport (the listing report, as a PDF)', () => {
     })
   })
   describe('the map and the journeys', () => {
-    it('draws a schematic map of the listing and the workplaces, labelled as not being the road route', () => {
+    it('draws a schematic map of the listing and the workplaces, labelled as having no streets or routes', () => {
       const s = st(), p = s.properties.find((x) => x.lat != null)!
       const t = latin1(buildReport(p, s, real as Snapshot))
-      expect(t).toContain('Schematic map'); expect(t).toContain('This listing'); expect(t).toContain('not the road or rail route')
+      expect(t).toContain('Schematic map'); expect(t).toContain('This listing'); expect(t).toContain('no streets or routes')
+    })
+    it('marks the nearest stations with a badge each, and draws no train line between stations', () => {
+      const s = st(), p = s.properties.find((x) => x.lat != null)!
+      const t = latin1(buildReport(p, s, real as Snapshot))
+      expect(t).toContain('Badges mark the nearest stations'); expect(t).toContain('straight-line distance')
+      expect(t).not.toContain(' RG 2.8 w') // the stroke the old train lines were drawn with
+      expect(latin1(buildReport(p, { ...s, stations: [] }, real as Snapshot))).not.toContain('Badges mark')
+    })
+    it('keeps workplace names off the map: they are in the key under it, once each before the cards', () => {
+      const s = st(), p = s.properties.find((x) => x.lat != null)!
+      const t = latin1(buildReport(p, s, real as Snapshot))
+      for (const w of s.workplaces.filter((w) => w.active)) expect(t.split(`(${w.name}) Tj`).length - 1).toBeGreaterThanOrEqual(2) // the key, and its card
     })
     it('tells each train journey step by step, with straight-line walks called straight-line', () => {
       const s = st(), p = s.properties.find((x) => x.lat != null)!
@@ -83,6 +95,25 @@ describe('buildReport (the listing report, as a PDF)', () => {
       const s = st(), p = s.properties.find((x) => x.lat != null)!
       expect(latin1(buildReport({ ...p, lat: undefined, lng: undefined }, s))).not.toContain('Schematic')
       expect(latin1(buildReport(p, { ...s, workplaces: [] }))).not.toContain('Schematic')
+    })
+  })
+  describe('Around here (a list of the nearest places for each kind, never cut off)', () => {
+    const section = (t: string) => t.slice(t.indexOf('(Around here) Tj'), t.indexOf('Straight-line distances, not walking'))
+    const words = (name: string) => name.split(/\s+/).filter((w) => /^[A-Za-z0-9]+$/.test(w)) // plain words only: a name with brackets or accents is written differently in the file
+    it('lists the three nearest named places of each kind, in full, with their distances', () => {
+      const s = st(), p = s.properties.find((x) => x.lat != null)!, t = section(latin1(buildReport(p, s, real as Snapshot))), a = around(real as Snapshot, p.lat!, p.lng!)
+      let shown = 0
+      for (const [k] of CATS) for (const x of a[k].list.slice(0, 3)) { shown++; for (const w of words(x.name)) expect(t).toContain(w); expect(t).toContain(metres(x.m)) }
+      expect(shown).toBeGreaterThan(5)
+      expect(t).not.toContain('\x85') // no "..." where a name was cut
+    })
+    it('writes a very long name over more than one line instead of cutting it', () => {
+      const s = st(), p = s.properties.find((x) => x.lat != null)!, snap = JSON.parse(JSON.stringify(real)) as Snapshot
+      const name = 'Pusat Kecergasan dan Gimnasium Antarabangsa Bukit Jalil Sdn Bhd Cawangan Utama Tingkat Tiga'
+      snap.cats[CATS[2][0]] = { p: [Math.round((p.lat! - snap.south) / snap.unit), Math.round((p.lng! - snap.west) / snap.unit)], n: [name] }
+      const t = section(latin1(buildReport(p, s, snap)))
+      for (const w of words(name)) expect(t).toContain(w)
+      expect(t).not.toContain('\x85')
     })
   })
   describe('the street map (when the picture and the car routes have been fetched)', () => {

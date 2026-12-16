@@ -1,5 +1,5 @@
 // What the report works out for each workplace: the drive, and the train journey. Shared by the report and by the code that fetches its street map.
-import { ckey, liveWorkplaces, trainRoute } from './calc'
+import { ckey, liveWorkplaces, nearestStations, trainRoute } from './calc'
 import { hex, journeySteps } from './journey'
 import { getRush } from './rush'
 import { timedTrip } from './timetable'
@@ -19,5 +19,8 @@ export function tripsOf(p: Property, st: AppState) {
 }
 export type Trip = ReturnType<typeof tripsOf>[number]
 
-/** The same trips as the map draws them. */
-export const mapTrips = (trips: Trip[]): MapTrip[] => trips.map((t) => ({ name: t.w.name, color: hex(t.w.color), at: [t.w.lat!, t.w.lng!], o: t.o, rides: t.steps.filter((x) => x.ride).map((x) => x.color) }))
+/** The workplaces as the map marks them. */
+export const mapTrips = (trips: Trip[]): MapTrip[] => trips.map((t) => ({ name: t.w.name, color: hex(t.w.color), at: [t.w.lat!, t.w.lng!] }))
+
+/** The three stations nearest the pin, by straight-line distance: the ones the report lists, and the ones the map marks. Empty with no pin. */
+export const nearOf = (p: Property, st: AppState) => (p.lat != null && p.lng != null ? nearestStations(p as never, st.stations, 3) : [])
