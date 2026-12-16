@@ -25,13 +25,15 @@ import { downloadReport } from '../lib/report'
 import { getRush, range, typicalMin, useRush } from '../lib/rush'
 import { FilterChips } from '../map/FilterChips'
 import { StartList } from '../map/StartList'
-import { STAGE, rejectedLast } from '../lib/progress'
+import { STAGE, TRACK, rejectedLast, stage } from '../lib/progress'
+import { facts, streetViewUrl } from '../lib/glance'
+import { Gallery, Thumb } from '../map/Photos'
 import { BestCard, BestKey, type BestWay } from '../map/BestAreas'
 import { planCar } from '../lib/carareas'
 import { useCarRanges } from '../lib/reach'
 import { NEAR_M, planAreas, type Spot } from '../lib/areas'
 import { heatUrl } from '../map/heat'
-import type { AppState, Property, Station, Workplace } from '../types'
+import type { AppState, Property, PropStatus, Station, Workplace } from '../types'
 
 // Icons are created once and never swapped, so their drop-in animation plays only when a pin first appears.
 const icons = new Map<string, L.DivIcon>()
@@ -267,6 +269,12 @@ export default function MapPage() {
   const select = (id: string) => setSel(id)
   const propMarker = (p: Property) => <PropMarker key={p.id} p={p} drag={!phone} selected={sel === p.id} hot={hot === p.id} onClick={() => setSel(p.id)} onHover={(on) => hover(on ? p.id : '', true)} onDrag={(lat, lng) => place2('p', p.id, lat, lng)} />
   const star = (id: string) => set((s) => ({ properties: s.properties.map((p) => (p.id === id ? { ...p, favourite: !p.favourite } : p)) }))
+  const stageTo = (p: Property, to: PropStatus) => {
+    set((s) => ({ properties: s.properties.map((x) => (x.id === p.id ? { ...x, ...stage(to), updatedAt: new Date().toISOString() } : x)) }))
+    if (to === 'Rejected') toast(`Rejected ${p.name}. It moves to the end of the list.`, { undo: true })
+  }
+  // Desktop: the list is inert while the details cover it, so give focus back to the card that opened them.
+  const closeDetails = () => { const id = sel; setSel(''); if (desk) requestAnimationFrame(() => cardEls.current[id]?.focus()) }
   // Only with a real mouse: phones fire a fake mouseover on tap, and scrolling to the card there would yank the map off-screen.
   const hover = (id: string, fromMap = false) => { setHot(id); if (fromMap && id && matchMedia('(hover: hover)').matches) cardEls.current[id]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) }
 
@@ -294,8 +302,8 @@ export default function MapPage() {
   // only ask for a spot when the automatic address search cannot do it (no address, an unconfirmed one, or not found)
   const missingW = live.filter((w) => w.lat == null && (!w.address || /confirm/i.test(w.address) || lost.includes(w.name)))
 
-  const details = cur?.here && <Details key={cur.p.id} p={cur.p} wps={wps} st={st} leg={leg} onClose={() => setSel('')} inline={!desk} onMove={phone ? () => startPick('p:' + cur.p.id) : undefined}
-    pager={phone && pos ? { ...pos, step, dir: slide.id === cur.p.id ? slide.dir : 0 } : undefined} />
+  const details = cur?.here && <Details key={cur.p.id} p={cur.p} wps={wps} st={st} leg={leg} onClose={closeDetails} pane={desk} onStar={() => star(cur.p.id)} onStage={(to) => stageTo(cur.p, to)} onMove={phone ? () => startPick('p:' + cur.p.id) : undefined}
+    pager={(phone || desk) && pos ? { ...pos, step, dir: slide.id === cur.p.id ? slide.dir : 0 } : undefined} />
   const card = ({ p, near, wd, per }: (typeof info)[0], i: number) => { const fit = fits.get(p.id)!; return (
     <Fragment key={p.id}>
     <div ref={(el) => { cardEls.current[p.id] = el }} style={{ animationDelay: `${Math.min(i, 12) * 45}ms` }}
@@ -303,8 +311,8 @@ export default function MapPage() {
       role="button" tabIndex={0} aria-pressed={sel === p.id} onKeyDown={(e) => e.key === 'Enter' && setSel(sel === p.id ? '' : p.id)}
       className={`rise group cursor-pointer rounded-2xl bg-white p-4 transition duration-200 ${sel === p.id ? 'scale-[1.015] shadow-lg ring-2 ring-signal' : hot === p.id ? '-translate-y-0.5 shadow-md ring-1 ring-signal/30' : 'shadow-sm'} ${p.status === 'Rejected' ? 'opacity-55' : ''}`}>
       <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0"><b className="block leading-tight">{p.demo && <span className="mr-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800">DEMO</span>}{p.name}</b>
-          <span className="text-xs text-ink/50">{p.status !== 'Considering' && <>{STAGE[p.status]} · </>}{rm0(p.rent)}/mo{p.arrangement === 'room' ? ' · room' : ''}{p.bedrooms ? ` · ${p.bedrooms} bed` : ''}</span></div>
+        <div className="flex min-w-0 items-start gap-2.5">{layout !== 'split' && <Thumb key={p.photos[0]} src={p.photos[0]} />}<div className="min-w-0"><b className="block leading-tight">{p.demo &&<span className="mr-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800">DEMO</span>}{p.name}</b>
+          <span className="text-xs text-ink/50">{p.status !== 'Considering' && <>{STAGE[p.status]} · </>}{rm0(p.rent)}/mo{p.arrangement === 'room' ? ' · room' : ''}{p.bedrooms ? ` · ${p.bedrooms} bed` : ''}</span></div></div>
         <div className="flex shrink-0 items-center gap-2">
           <div className="text-right leading-none"><div className="text-lg font-semibold tabular-nums">{rm0(per)}</div><div className="text-[10px] text-ink/45">per person</div></div>
           <button className={`star ${p.favourite ? 'on' : ''}`} aria-label={p.favourite ? 'Remove star' : 'Star this listing'} onClick={(e) => { e.stopPropagation(); star(p.id) }}>{p.favourite ? '★' : '☆'}</button>
@@ -380,7 +388,13 @@ export default function MapPage() {
   return (
     <div className="mx grid gap-4 lg:grid-cols-[410px_1fr]" data-layout={layout} data-snap={phone ? snap : undefined}
       style={{ '--peek': `${sh.peek}px`, '--cover': `${cover.bottom}px` } as React.CSSProperties}>
-      {!phone && <div className="mx-list order-2 min-w-0 space-y-3 lg:order-1 lg:h-[calc(100dvh-6.5rem)] lg:overflow-y-auto lg:pr-1">{list}</div>}
+      {/* desktop: the details open in this column, on top of the list (which stays put underneath), so they never cover the map */}
+      {!phone && (desk
+        ? <div className="relative order-1 min-w-0 h-[calc(100dvh-6.5rem)]">
+          <div className="mx-list h-full min-w-0 space-y-3 overflow-y-auto pr-1" inert={!!details}>{list}</div>
+          {details}
+        </div>
+        : <div className="mx-list order-2 min-w-0 space-y-3">{list}</div>)}
       <div className="mx-mapcol order-1 min-w-0 lg:sticky lg:top-[4.5rem] lg:order-2 lg:self-start">
         {desk && <div className="mb-2 flex flex-wrap items-center gap-3 text-sm">
           {pick ? <b className="fade text-indigo-700">Tap or click the map where it is.</b> : plan ? bestKey : <span className="text-ink/55">Drag any pin to correct its location.</span>}
@@ -423,7 +437,7 @@ export default function MapPage() {
               </Pane>
             </MapContainer>
           </div>
-          {desk && details}
+          {/* desktop details live in the left column (see mx-list above), so nothing floats over the map */}
           {!desk && <div ref={topEl} className="mx-top">
             {phone && <FilterChips f={f} set={filter} rents={info.map((r) => r.p.rent)} shown={shown.length} total={info.length}
               extra={<button type="button" className="chip" aria-pressed={best} onClick={() => setBest(!best)}>Best areas</button>} />}
@@ -499,48 +513,62 @@ function Around({ p }: { p: Property }) {
     </details>)
 }
 
-/** The card over the map: drive, walk and train for each workplace. */
-function Details({ p, wps, st, leg, onClose, inline, onMove, pager }: { p: Property; wps: Workplace[]; st: AppState; leg: (k: string) => Leg | undefined; onClose: () => void; inline?: boolean; onMove?: () => void; pager?: { n: number; of: number; step: (d: -1 | 1) => void; dir: number } }) {
+/** The listing's details: photos, what it costs, how far it has got, then how to get to each workplace.
+ *  Desktop: a pane in the left column, on top of the list, so the map is never covered. Phone and tablet: a card in the list. */
+function Details({ p, wps, st, leg, onClose, pane, onMove, pager, onStar, onStage }: { p: Property; wps: Workplace[]; st: AppState; leg: (k: string) => Leg | undefined; onClose: () => void; pane?: boolean; onMove?: () => void; pager?: { n: number; of: number; step: (d: -1 | 1) => void; dir: number }; onStar: () => void; onStage: (s: PropStatus) => void }) {
   useRush() // redraw when a rush-hour time arrives
   const { toast, sync } = useApp()
   const report = () => { toast('Making the report…'); downloadReport(p, st, sync === 'local').then(() => toast('Report saved as a PDF.'), () => toast('Could not make the report.', { tone: 'warn' })) }
   const walkTxt = (k: string, straight: number) => { const l = leg(k); return l ? `${metres(l.m)} walk` : `${metres(straight)} straight` }
   const link = safeUrl(p.url)
+  const c = costOf(p, st.settings, headcount(st.tenants, st.settings)), chips = facts(p), done = TRACK.indexOf(p.status)
+  const pagerEl = pager && pager.of > 1 && <div className="flex items-center gap-0.5 text-xs text-ink/55" role="group" aria-label="Other listings">
+    <button className="btn !px-2.5 py-0.5" disabled={pager.n <= 1} onClick={() => pager.step(-1)} aria-label="Previous listing">‹</button>
+    <span className="tabular-nums" aria-live="polite">{pager.n} of {pager.of}</span>
+    <button className="btn !px-2.5 py-0.5" disabled={pager.n >= pager.of} onClick={() => pager.step(1)} aria-label="Next listing">›</button></div>
+  const tile = (big: string, small: string) => <div className="rounded-2xl bg-black/[.04] px-3 py-2"><div className="text-lg font-semibold leading-tight tabular-nums">{big}</div><div className="text-[11px] text-ink/55">{small}</div></div>
   return (
-    // Desktop: the card floating over the map's corner, as before. Phones and tablets show it in the list instead
-    // (top of the bottom sheet, or under the selected card), so it never hides the map.
-    <section aria-label={`Details for ${p.name || 'this listing'}`} style={{ '--dir': pager?.dir ?? 0 } as React.CSSProperties} className={inline ? 'swap rounded-3xl bg-white p-4 shadow-sm ring-1 ring-black/5'
-      : 'rise absolute bottom-3 left-3 z-[1000] max-h-[66%] w-[400px] overflow-y-auto overscroll-contain rounded-3xl bg-white/95 p-4 shadow-2xl backdrop-blur-xl'}>
-      <div className="mb-3 flex items-start justify-between gap-2"><div className="min-w-0"><div className="font-semibold leading-tight">{p.name}</div><div className="text-xs text-ink/60">{p.area || p.address} · {rm0(p.rent)}/mo</div></div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          {pager && pager.of > 1 && <div className="flex items-center gap-0.5 text-xs text-ink/55" role="group" aria-label="Other listings">
-            <button className="btn !px-2.5 py-0.5" disabled={pager.n <= 1} onClick={() => pager.step(-1)} aria-label="Previous listing">‹</button>
-            <span className="tabular-nums" aria-live="polite">{pager.n} of {pager.of}</span>
-            <button className="btn !px-2.5 py-0.5" disabled={pager.n >= pager.of} onClick={() => pager.step(1)} aria-label="Next listing">›</button></div>}
-          <button className="btn shrink-0 py-0.5" onClick={onClose} aria-label="Close details">✕</button></div></div>
-      <div className="mb-3 flex flex-wrap gap-2">{onMove && <button className="btn py-0.5" onClick={onMove}>Move pin</button>}<button className="btn py-0.5" onClick={report}>Report</button>{link && <a className="btn py-0.5" href={link} target="_blank" rel="noreferrer">Listing ↗</a>}</div>
-      <div className="space-y-3">
-        {wps.map((w, wi) => {
-          const d = st.commutes[ckey(p.id, w.id, 'driving')], rush = getRush(ckey(p.id, w.id, 'driving'), d?.sig), wk = st.commutes[ckey(p.id, w.id, 'walking')], o = trainRoute(p, w, st.stations), tt = o ? timedTrip(o.a.id, o.b.id, { changeMin: st.settings.changeMin }) : null
-          const who = st.tenants.filter((t) => t.workplaceId === w.id && st.settings.pool.includes(t.status)).map((t) => t.name).join(', ')
-          const from: [number, number] = [p.lat!, p.lng!], to: [number, number] = [w.lat!, w.lng!]
-          return (
-            <div key={w.id} className="rise rounded-2xl bg-black/[.04] p-3 text-sm" style={{ animationDelay: `${wi * 80}ms` }}>
-              <div className="mb-2 flex items-center gap-2 font-medium"><i className="h-2.5 w-2.5 rounded-sm" style={{ background: w.color }} />{w.name}{who && <span className="text-xs font-normal text-ink/50">{who}</span>}</div>
-              <div className="grid grid-cols-[4.5rem_1fr] gap-x-2 gap-y-1">
-                <span className="text-ink/55">Drive</span><span>{d ? rush ? <><b>{range(rush.free, rush.toWork)} min</b> arriving by {rush.arrive} · {d.distKm?.toFixed(1)} km <span className="text-xs text-ink/45">empty road to typical traffic</span></> : <><b>{mins(d.minutes)}</b> · {d.distKm?.toFixed(1)} km <span className="text-xs text-ink/45">no traffic</span></> : <span className="shimmer">calculating…</span>}</span>
-                {rush && <><span className="text-ink/55">Drive home</span><span><b>{range(rush.homeFree, rush.home)} min</b> leaving {rush.leave} <span className="text-xs text-ink/45">empty road to typical traffic</span></span></>}
-                {wk && wk.minutes <= 30 && <><span className="text-ink/55">Walk</span><span><b>{mins(wk.minutes)}</b> · {wk.distKm?.toFixed(1)} km</span></>}
-                <span className="text-ink/55">Train</span>
-                <span>{o === undefined ? <span className="text-ink/50">no station data</span> : o === null ? <span className="text-ink/60">No train route found within 2 changes of the nearest stations.</span> : tt ? <TimedSteps o={o} tt={tt} w={w} walkTxt={walkTxt} walkMin={(k) => { const l = leg(k); return l ? l.m / 80 : undefined }} changeMin={st.settings.changeMin} /> : <Steps o={o} w={w} walkTxt={walkTxt} />}</span>
-              </div>
-              <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs [&>a]:py-1"><a className="text-signal hover:underline" href={gmaps(from, to, 'transit')} target="_blank" rel="noreferrer">Transit times in Google Maps ↗</a><a className="text-signal hover:underline" href={gmaps(from, to, 'driving')} target="_blank" rel="noreferrer">Traffic ↗</a></div>
-            </div>)
-        })}
-        {!wps.length && <div className="text-sm text-ink/60">Add workplace locations to see routes.</div>}
+    <section aria-label={`Details for ${p.name || 'this listing'}`} style={{ '--dir': pager?.dir ?? 0 } as React.CSSProperties} onKeyDown={(e) => { if (pane && e.key === 'Escape') onClose() }}
+      className={pane ? 'rise absolute inset-0 z-10 overflow-y-auto overscroll-contain rounded-3xl bg-white shadow-sm ring-1 ring-black/5' : 'swap overflow-hidden rounded-3xl bg-white shadow-sm ring-1 ring-black/5'}>
+      {pane && <div className="sticky top-0 z-20 flex items-center gap-2 bg-white px-3 py-2"><button type="button" autoFocus className="btn py-0.5" onClick={onClose}>‹ All listings</button><span className="ml-auto">{pagerEl}</span></div>}
+      {p.photos.length > 0 && <Gallery photos={p.photos} name={p.name} />}
+      <div className="p-4">
+        <div className="mb-3 flex items-start justify-between gap-2"><div className="min-w-0"><div className="font-semibold leading-tight">{p.name}</div><div className="text-xs text-ink/60">{p.area || p.address} · {rm0(p.rent)}/mo</div></div>
+          {!pane && <div className="flex shrink-0 items-center gap-1.5">{pagerEl}<button className="btn shrink-0 py-0.5" onClick={onClose} aria-label="Close details">✕</button></div>}</div>
+        <div className="mb-3 grid grid-cols-2 gap-2">{tile(rm0(c.perTenant), p.arrangement === 'room' ? 'a month, own room' : `each a month, ${rm0(c.household)} in all`)}{c.moveInPerTenant > 0 && tile(rm0(c.moveInPerTenant), 'to move in, each')}</div>
+        {chips.length > 0 && <div className="mb-3 flex flex-wrap gap-1.5">{chips.map((x) => <span key={x} className="rounded-full bg-black/5 px-2.5 py-0.5 text-xs">{x}</span>)}</div>}
+        {!p.photos.length && <div className="mb-3 text-xs text-ink/55">No photos yet. <a className="text-signal underline" href="#Listings">Add some on the Listings page</a>.</div>}
+        {p.status === 'Rejected'
+          ? <div className="mb-3 flex items-center gap-2 text-sm text-ink/60">Rejected<button type="button" className="btn btn-quiet" onClick={() => onStage(p.contacted ? (p.viewed ? 'Viewed' : 'Contacted') : 'Considering')}>Bring back</button></div>
+          : <div className="track mb-3" role="radiogroup" aria-label={`How far ${p.name} has got`}>{TRACK.map((s, k) => <button key={s} type="button" role="radio" aria-checked={s === p.status} data-done={k <= done || undefined} onClick={() => onStage(s)}>{STAGE[s]}</button>)}</div>}
+        <div className="mb-3 flex flex-wrap gap-2">
+          <button type="button" className="btn py-0.5" aria-pressed={p.favourite} onClick={onStar}>{p.favourite ? '★ Starred' : '☆ Star'}</button>
+          {onMove && <button className="btn py-0.5" onClick={onMove}>Move pin</button>}<button className="btn py-0.5" onClick={report}>Report</button>{link && <a className="btn py-0.5" href={link} target="_blank" rel="noreferrer">Listing ↗</a>}
+          <a className="btn py-0.5" href={streetViewUrl(p.lat!, p.lng!)} target="_blank" rel="noreferrer">Street View ↗</a>
+          {p.status !== 'Rejected' && <button type="button" className="btn btn-quiet ml-auto py-0.5" onClick={() => onStage('Rejected')}>Reject</button>}</div>
+        <div className="space-y-3">
+          {wps.map((w, wi) => {
+            const d = st.commutes[ckey(p.id, w.id, 'driving')], rush = getRush(ckey(p.id, w.id, 'driving'), d?.sig), wk = st.commutes[ckey(p.id, w.id, 'walking')], o = trainRoute(p, w, st.stations), tt = o ? timedTrip(o.a.id, o.b.id, { changeMin: st.settings.changeMin }) : null
+            const who = st.tenants.filter((t) => t.workplaceId === w.id && st.settings.pool.includes(t.status)).map((t) => t.name).join(', ')
+            const from: [number, number] = [p.lat!, p.lng!], to: [number, number] = [w.lat!, w.lng!]
+            return (
+              <div key={w.id} className="rise rounded-2xl bg-black/[.04] p-3 text-sm" style={{ animationDelay: `${wi * 80}ms` }}>
+                <div className="mb-2 flex items-center gap-2 font-medium"><i className="h-2.5 w-2.5 rounded-sm" style={{ background: w.color }} />{w.name}{who && <span className="text-xs font-normal text-ink/50">{who}</span>}</div>
+                <div className="grid grid-cols-[4.5rem_1fr] gap-x-2 gap-y-1">
+                  <span className="text-ink/55">Drive</span><span>{d ? rush ? <><b>{range(rush.free, rush.toWork)} min</b> arriving by {rush.arrive} · {d.distKm?.toFixed(1)} km <span className="text-xs text-ink/45">empty road to typical traffic</span></> : <><b>{mins(d.minutes)}</b> · {d.distKm?.toFixed(1)} km <span className="text-xs text-ink/45">no traffic</span></> : <span className="shimmer">calculating…</span>}</span>
+                  {rush && <><span className="text-ink/55">Drive home</span><span><b>{range(rush.homeFree, rush.home)} min</b> leaving {rush.leave} <span className="text-xs text-ink/45">empty road to typical traffic</span></span></>}
+                  {wk && wk.minutes <= 30 && <><span className="text-ink/55">Walk</span><span><b>{mins(wk.minutes)}</b> · {wk.distKm?.toFixed(1)} km</span></>}
+                  <span className="text-ink/55">Train</span>
+                  <span>{o === undefined ? <span className="text-ink/50">no station data</span> : o === null ? <span className="text-ink/60">No train route found within 2 changes of the nearest stations.</span> : tt ? <TimedSteps o={o} tt={tt} w={w} walkTxt={walkTxt} walkMin={(k) => { const l = leg(k); return l ? l.m / 80 : undefined }} changeMin={st.settings.changeMin} /> : <Steps o={o} w={w} walkTxt={walkTxt} />}</span>
+                </div>
+                <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs [&>a]:py-1"><a className="text-signal hover:underline" href={gmaps(from, to, 'transit')} target="_blank" rel="noreferrer">Transit times in Google Maps ↗</a><a className="text-signal hover:underline" href={gmaps(from, to, 'driving')} target="_blank" rel="noreferrer">Traffic ↗</a></div>
+              </div>)
+          })}
+          {!wps.length && <div className="text-sm text-ink/60">Add workplace locations to see routes.</div>}
+        </div>
+        <Around p={p} />
+        <details className="mt-3 text-[11px] text-ink/50"><summary className="cursor-pointer select-none py-1">About these numbers</summary><p className="mt-1">Places nearby are from an OpenStreetMap snapshot (© OpenStreetMap contributors, ODbL). Train times come from the published weekday timetable at about 07:30 (Prasarana, via data.gov.my, CC BY 4.0). They are not live, so delays are not included, and only LRT, MRT and Monorail have them: KTM and ERL show the route only. A change allows the minutes set on the Costs page. Drive times assume empty roads unless shown as a range to typical rush-hour traffic (a TomTom estimate, not live traffic). “Straight” means the walking route hasn't loaded.</p></details>
       </div>
-      <Around p={p} />
-      <p className="mt-2 text-[11px] text-ink/50">Places nearby are from an OpenStreetMap snapshot (© OpenStreetMap contributors, ODbL). Train times come from the published weekday timetable at about 07:30 (Prasarana, via data.gov.my, CC BY 4.0). They are not live, so delays are not included, and only LRT, MRT and Monorail have them: KTM and ERL show the route only. A change allows the minutes set on the Costs page. Drive times assume empty roads unless shown as a range to typical rush-hour traffic (a TomTom estimate, not live traffic). “Straight” means the walking route hasn't loaded.</p>
     </section>)
 }
 
