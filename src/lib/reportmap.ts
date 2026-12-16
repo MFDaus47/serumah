@@ -2,7 +2,7 @@
 import { route } from './geo'
 import { mercatorView, type MapView } from './mercator'
 import { CW, MAP_H, mapPoints } from './reportdraw'
-import { mapTrips, tripsOf } from './reporttrips'
+import { mapTrips, nearOf, tripsOf } from './reporttrips'
 import type { AppState, Property } from '../types'
 
 /** The map picture as a JPEG data URL, where positions fall on it, and the car route to each workplace (in the order of `tripsOf`; missing when it could not be fetched). */
@@ -34,7 +34,7 @@ export async function mapArt(p: Property, st: AppState, local: boolean): Promise
   if (!trips.length) return
   const pin: [number, number] = [p.lat!, p.lng!], roads: MapArt['roads'] = []
   for (const t of trips) roads.push(await route(pin, [t.w.lat!, t.w.lng!], 'car', true).then((r) => r.line, () => undefined))
-  const view = mercatorView(mapPoints(pin, mapTrips(trips), roads), { w: CW, h: MAP_H }, 22)
+  const view = mercatorView(mapPoints(pin, mapTrips(trips), nearOf(p, st).map((n) => n.s), roads), { w: CW, h: MAP_H }, 22)
   const jpeg = await basemapJpeg(view, (z, x, y) => (local ? `https://tile.openstreetmap.org/${z}/${x}/${y}.png` : `/tiles/${z}/${x}/${y}.png`))
   return jpeg ? { jpeg, view, roads } : undefined
 }
