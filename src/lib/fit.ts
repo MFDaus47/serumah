@@ -45,3 +45,14 @@ export function uniqueMin(values: (number | undefined)[]): number {
   const low = Math.min(...known)
   return known.filter((v) => v === low).length === 1 ? values.indexOf(low) : -1
 }
+
+const ORDER: Record<FitTone, number> = { good: 0, ok: 1, none: 2, bad: 3 } // a listing with missing data could still turn out fine, so it sits above a known stretch
+
+/** The phone list order: starred first, then by fit, then the lower price each. Rejected ones stay last, in the order they came. Returns a new array. */
+export function bestFirst<T>(items: T[], key: (t: T) => { starred: boolean; rejected: boolean; tone: FitTone; per: number }): T[] {
+  return [...items].sort((a, b) => {
+    const x = key(a), y = key(b)
+    if (x.rejected || y.rejected) return +x.rejected - +y.rejected
+    return +y.starred - +x.starred || ORDER[x.tone] - ORDER[y.tone] || x.per - y.per
+  })
+}
