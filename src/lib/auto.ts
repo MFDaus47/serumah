@@ -5,11 +5,14 @@ import { geocode, reverseArea, route } from './geo'
 import { stripFiller } from './places'
 import { api, NoServer, TrafficOff } from './api'
 import { getRush, putRush, rushKey } from './rush'
+import { shrink } from './shrink'
+import { creditLine, wantsStreet } from './streetphotos'
 import type { Commute, Mode } from '../types'
 
 const failed = new Set<string>() // jobs that errored or found nothing; "Retry" clears it
 const missed = new Set<string>() // names geocoding could not find
 let trafficStop: { code: string; msg: string } | null = null // why rush-hour times stopped (no key, TomTom refused or did not answer)
+let streetStop: { code: string; msg: string } | null = null // the same for street photos (Mapillary)
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 export const sig = (...n: (number | undefined)[]) => n.map((x) => x?.toFixed(5)).join(',')
 
@@ -26,7 +29,7 @@ export const AutoCtx = createContext<Auto>({ status: '', retry: () => {}, lost: 
 // eslint-disable-next-line react-refresh/only-export-components
 export const useAuto = () => useContext(AutoCtx)
 
-/** Background automation: locations, areas, walking/driving routes. Never invents values; failures stay "unavailable". */
+/** Background automation: locations, areas, walking/driving routes, a street photo for listings without photos. Never invents values; failures stay "unavailable". */
 export function useAutomation() {
   const { st, set, get } = useApp()
   const running = useRef(false)
@@ -98,6 +101,24 @@ export function useAutomation() {
             const r = await route([wj.p.lat!, wj.p.lng!], [wj.n!.s.lat, wj.n!.s.lng], 'foot')
             set((x) => ({ walk: { ...x.walk, [k]: { m: r.meters, min: r.seconds / 60, sig: sg } } }), true); await sleep(500); continue
           }
+          const sp = streetStop ? undefined : s.properties.find((p) => wantsStreet(p, sig(p.lat, p.lng)) && !failed.has(`v|${p.id}|${sig(p.lat, p.lng)}`))
+          if (sp) {
+            const sg = sig(sp.lat, sp.lng); cur = `v|${sp.id}|${sg}`; setStatus(`Looking for a street photo of ${sp.name}…`)
+            try {
+              const best = (await api.streetPhotos(sp.lat!, sp.lng!, true))[0]
+              const found = best ? { street: await shrink(await api.streetPhoto(best.id)), streetCredit: creditLine(best.by, best.id) } : { street: undefined, streetCredit: undefined }
+              // Checked again on save: meanwhile the pin may have moved, or photos may have been added.
+              set((x) => ({ properties: x.properties.map((e) => (e.id === sp.id && sig(e.lat, e.lng) === sg && wantsStreet(e, sg) ? { ...e, ...found, streetSig: sg } : e)) }), true)
+              await sleep(500)
+            } catch (e) {
+              if (e instanceof NoServer) streetStop = { code: 'off', msg: '' }
+              else if (e instanceof TrafficOff) streetStop = { code: e.code, msg: e.message }
+              else throw e
+              cur = ''
+            }
+            continue
+          }
+          if (streetStop && streetStop.code !== 'off') { setStatus(`Couldn't look for street photos: ${streetStop.msg}`); break }
           if (trafficStop && trafficStop.code !== 'off') { setStatus(`Couldn't get rush-hour times: ${trafficStop.msg}`); break }
           setStatus(missed.size ? `Couldn't find ${[...missed].join(', ')} automatically. Drag or click its spot on the Map page.` : ''); break
         } catch (e) {
@@ -108,5 +129,5 @@ export function useAutomation() {
       running.current = false
     })()
   }, [st.workplaces, st.properties, st.tenants, st.settings.pool, tick]) // eslint-disable-line react-hooks/exhaustive-deps
-  return { status, lost, retry: () => { failed.clear(); missed.clear(); trafficStop = null; setLost([]); setTick((n) => n + 1) } }
+  return { status, lost, retry: () => { failed.clear(); missed.clear(); trafficStop = null; streetStop = null; setLost([]); setTick((n) => n + 1) } }
 }

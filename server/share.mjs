@@ -37,23 +37,24 @@ footer{font-size:.8rem;color:#14204a99;margin-top:18px}`
 /** The listing page. `p` is a property row as stored; only the fields below are ever read. */
 export function renderShare(p) {
   const rows = (pairs) => '<dl>' + pairs.filter(Boolean).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('') + '</dl>'
-  const photos = (Array.isArray(p.photos) ? p.photos : []).map(photoSrc).filter(Boolean).slice(0, 4)
+  const photos = [...(Array.isArray(p.photos) ? p.photos : []), p.street ?? ''].map(photoSrc).filter(Boolean).slice(0, 4)
   const facilities = (Array.isArray(p.facilities) ? p.facilities : []).map((f) => text(f, 60)).filter(Boolean).slice(0, 30)
   const up = [['Security deposit', p.depositSecurity], ['Advance rent', p.depositAdvance], ['Utility deposit', p.depositUtility], ['Other charges', p.otherCharges]].filter(([, v]) => Number(v) > 0)
   const where = [text(p.address, 200), text(p.area, 80)].filter(Boolean)
   const pos = Number.isFinite(p.lat) && Number.isFinite(p.lng) ? [p.lat, p.lng] : null
-  const link = webUrl(p.url)
+  const links = [...new Set([p.url, ...(Array.isArray(p.links) ? p.links : [])].map(webUrl).filter(Boolean))]
+  const linkBtns = links.map((l) => `<a class="btn alt" href="${esc(l)}" rel="noreferrer">${links.length > 1 ? 'On ' + esc(new URL(l).hostname.replace(/^www\./, '')) : 'Original listing'}</a>`).join('')
   const name = text(p.name, 120) || 'Listing'
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${esc(name)} · Serumah</title><link rel="icon" href="/favicon.png"><style>${CSS}</style></head><body><main>
 <h1>${esc(name)}</h1><p class="sub">${esc(where.join(' · '))}</p>
 ${photos.length ? `<div class="photos">${photos.map((s, i) => `<img src="${esc(s)}" alt="Photo ${i + 1}" loading="lazy" referrerpolicy="no-referrer">`).join('')}</div>` : ''}
-${photos.length && /mapillary\.com\/app\/\?pKey=\d/.test(String(p.notes ?? '')) ? '<p class="note">Some photos are by <a href="https://www.mapillary.com" rel="noreferrer">Mapillary</a> contributors, CC BY-SA 4.0.</p>' : ''}
+${photos.length && (p.street || /mapillary\.com\/app\/\?pKey=\d/.test(String(p.notes ?? ''))) ? '<p class="note">Some photos are by <a href="https://www.mapillary.com" rel="noreferrer">Mapillary</a> contributors, CC BY-SA 4.0.</p>' : ''}
 <section class="card"><div class="rent">${rm(p.rent)} <small>a month${p.arrangement === 'room' ? ' for a room' : ''}</small></div>
 ${rows([['Type', esc(text(p.type, 60) || (p.arrangement === 'room' ? 'Room' : 'Whole unit'))], ['Bedrooms', esc(Number(p.bedrooms) || 0)], ['Bathrooms', esc(Number(p.bathrooms) || 0)], ['Furnishing', esc(text(p.furnishing, 40))],
   p.available && ['Available from', esc(text(p.available, 30))], Number(p.minTenancy) > 0 && ['Minimum tenancy', esc(Number(p.minTenancy)) + ' months'],
   ['Utilities', p.utilitiesIncluded ? 'Included' : 'Not included'], ['Internet', p.internetIncluded ? 'Included' : 'Not included']])}</section>
 ${up.length ? `<section class="card"><h2>To pay up front</h2>${rows(up.map(([k, v]) => [k, rm(v)]))}</section>` : ''}
 ${facilities.length ? `<section class="card"><h2>Facilities</h2><ul class="chips">${facilities.map((f) => `<li>${esc(f)}</li>`).join('')}</ul></section>` : ''}
-${pos ? `<section class="card"><h2>Location</h2>${IN_AREA(pos) ? miniMap(pos[0], pos[1]) : ''}<div class="btns"><a class="btn" href="https://www.google.com/maps/search/?api=1&amp;query=${pos[0]},${pos[1]}" rel="noreferrer">Open in Google Maps</a>${link ? `<a class="btn alt" href="${esc(link)}" rel="noreferrer">Original listing</a>` : ''}</div></section>` : link ? `<p><a class="btn alt" href="${esc(link)}" rel="noreferrer">Original listing</a></p>` : ''}
+${pos ? `<section class="card"><h2>Location</h2>${IN_AREA(pos) ? miniMap(pos[0], pos[1]) : ''}<div class="btns"><a class="btn" href="https://www.google.com/maps/search/?api=1&amp;query=${pos[0]},${pos[1]}" rel="noreferrer">Open in Google Maps</a>${linkBtns}</div></section>` : linkBtns ? `<div class="btns">${linkBtns}</div>` : ''}
 <footer>Shared read-only from Serumah. These details come from the listing and may be out of date. The person who shared this can stop sharing it at any time.</footer></main></body></html>`
 }

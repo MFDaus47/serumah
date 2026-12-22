@@ -6,7 +6,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { TABLES, csvOf, readDb, readRev, writeDb } from './db.mjs'
 import { checkListingUrl, limiter, memo, previewListing } from './preview.mjs'
-import { streetPhotoFile, streetPhotos } from './streetphotos.mjs'
+import { bestStreetPhoto, streetPhotoFile, streetPhotos } from './streetphotos.mjs'
 import { paced, peakTimes, reachRanges, searchPlaces, keptOnDisk } from './traffic.mjs'
 import { renderShare } from './share.mjs'
 
@@ -189,10 +189,11 @@ export function createApp({ dataDir, accessCode = '', distDir, trustProxy = fals
   const jsonBody = async (req) => { try { return JSON.parse(await readBody(req, 2048)) ?? {} } catch { return {} } }
   async function streetPhotosRoute(req, res) {
     if (!mapillaryToken) return json(res, 200, { off: true })
-    const { lat, lng } = await jsonBody(req)
+    const { lat, lng, best } = await jsonBody(req) // best: only the one that shows the building best, or none
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return json(res, 400, { error: 'Send lat and lng' })
     if (streetLimit(ipOf(req))) return json(res, 503, { error: 'Too many photo searches just now. Try again in a few minutes.', code: 'busy' })
-    try { json(res, 200, { results: await streetPhotos({ token: mapillaryToken, lat, lng, fetchImpl: mapillaryFetch }) }) } catch (e) { mapillaryFailed(res, e) }
+    const look = { token: mapillaryToken, lat, lng, fetchImpl: mapillaryFetch }
+    try { json(res, 200, { results: best === true ? [await bestStreetPhoto(look)].filter(Boolean) : await streetPhotos(look) }) } catch (e) { mapillaryFailed(res, e) }
   }
   async function streetPhotoRoute(req, res) {
     if (!mapillaryToken) return json(res, 200, { off: true })

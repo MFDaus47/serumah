@@ -72,6 +72,71 @@ export async function streetPhotos({ token, lat, lng, fetchImpl = fetch }) {
   })
 }
 
+// ---------- choosing one by itself ----------
+
+/** The outlines in a Mapillary detection (a base64 Mapbox vector tile with one layer), as rings of [x, y] in shares of the picture. */
+function outlines(b64) {
+  const varint = (b, s) => { let v = 0, k = 1, x; do { x = b[s.i++]; v += (x & 127) * k; k *= 128 } while (x & 128); return v }
+  const fields = (b) => {
+    const out = [], s = { i: 0 }
+    while (s.i < b.length) {
+      const tag = varint(b, s), wire = tag & 7
+      if (wire === 0) out.push([tag >> 3, varint(b, s)])
+      else if (wire === 2) { const n = varint(b, s); out.push([tag >> 3, b.subarray(s.i, s.i + n)]); s.i += n }
+      else break // nothing else appears in the parts we read
+    }
+    return out
+  }
+  const bytes = (list, no) => list.filter(([k, v]) => k === no && typeof v === 'object').map(([, v]) => v)
+  const layer = fields(bytes(fields(Buffer.from(String(b64 ?? ''), 'base64')), 3)[0] ?? [])
+  const extent = layer.find(([k]) => k === 5)?.[1] || 4096, rings = []
+  for (const g of bytes(layer, 2).flatMap((f) => bytes(fields(f), 4))) {
+    const s = { i: 0 }, step = () => { const n = varint(g, s); return n % 2 ? -(n + 1) / 2 : n / 2 }
+    let x = 0, y = 0
+    while (s.i < g.length) {
+      const c = varint(g, s), cmd = c & 7 // 1 starts a ring, 2 adds points, 7 closes it
+      for (let k = c >> 3; cmd !== 7 && k > 0 && s.i < g.length; k--) { x += step(); y += step(); if (cmd === 1) rings.push([]); rings.at(-1)?.push([x / extent, y / extent]) }
+    }
+  }
+  return rings
+}
+const inside = (ring, x, y) => {
+  let c = false
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [ax, ay] = ring[i], [bx, by] = ring[j]; if ((ay > y) !== (by > y) && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) c = !c }
+  return c
+}
+/** How much of the picture these outlines cover, 0 to 1. The middle counts double: that is where a photo's subject is. */
+function coverage(rings, n = 16) {
+  let hit = 0, all = 0
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    const x = (i + 0.5) / n, w = 1 - Math.abs(x - 0.5)
+    all += w; if (rings.some((r) => inside(r, x, (j + 0.5) / n))) hit += w
+  }
+  return hit / all
+}
+
+const MIN_QUALITY = 0.3 // junk uploads such as slide screenshots score about 0.13, ordinary street photos 0.35 to 0.7
+const MIN_BUILDING = 0.2
+/** The nearby photo that shows a building best, or null when none is good enough: a wrong picture is worse than no picture. */
+export async function bestStreetPhoto({ token, lat, lng, fetchImpl = fetch }) {
+  const near = (await streetPhotos({ token, lat, lng, fetchImpl })).filter((p) => !p.pano)
+  if (!near.length) return null
+  const quality = new Map((await images(token, { image_ids: near.map((p) => p.id).join(), fields: 'id,quality_score' }, 5000, fetchImpl)).map((x) => [String(x.id), Number(x.quality_score)]))
+  const fair = near.filter((p) => quality.get(p.id) >= MIN_QUALITY)
+  const rated = await Promise.allSettled(fair.map(async (p) => {
+    const r = await fetchImpl(`${GRAPH}/${p.id}/detections?fields=value,geometry`, { headers: auth(token), signal: AbortSignal.timeout(8000) })
+    if (!r.ok) throw upstream(r.status)
+    const seen = (await r.json())?.data ?? [], has = (re) => seen.some((d) => re.test(d.value))
+    if (has(/rail-track|on-rails/) || !has(/^nature--sky$/)) return { p, score: 0 } // taken from a train, or indoors
+    const share = coverage(seen.filter((d) => d.value === 'construction--structure--building').flatMap((d) => outlines(d.geometry)))
+    return { p, score: share >= MIN_BUILDING ? share * quality.get(p.id) : 0 }
+  }))
+  const ok = rated.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
+  if (fair.length && !ok.length) throw rated[0].reason
+  const top = ok.sort((a, b) => b.score - a.score)[0]
+  return top?.score > 0 ? top.p : null
+}
+
 /** One photo as bytes, to be saved with a listing: Mapillary names its picture link, then the picture is fetched without the token. */
 export async function streetPhotoFile({ token, id, fetchImpl = fetch }) {
   if (!isId(String(id))) throw upstream(400, 'Not a photo id')

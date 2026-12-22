@@ -13,12 +13,15 @@ export type Furnishing = 'Fully furnished' | 'Partially furnished' | 'Unfurnishe
 
 export interface Property {
   id: string; name: string; address: string; area: string; areaAuto?: boolean; areaSig?: string; lat?: number; lng?: number; geo?: 'auto' | 'manual'
-  url: string; platform: string; rent: number; type: string; arrangement: 'whole' | 'room'
+  url: string; links?: string[] // the first link, then any others
+  platform: string; rent: number; type: string; arrangement: 'whole' | 'room'
   bedrooms: number; bathrooms: number; furnishing: Furnishing; facilities: string[]
   utilitiesIncluded: boolean; internetIncluded: boolean
   utilities?: number; internet?: number // monthly overrides; undefined = use settings estimate
-  depositSecurity: number; depositAdvance: number; depositUtility: number; otherCharges: number
+  depositSecurity: number; depositAdvance: number; depositUtility: number; otherCharges: number // 0 = not given, so it is estimated from the rent (see depositsOf)
+  depositsExact?: boolean // blank deposits really are RM0
   minTenancy: number; available: string; photos: string[]; notes: string
+  street?: string; streetCredit?: string; streetSig?: string // a street photo picked by itself, its credit, and the pin it was looked up for
   status: PropStatus; favourite: boolean; contacted: boolean; viewed: boolean
   demo: boolean; updatedAt: string
 }

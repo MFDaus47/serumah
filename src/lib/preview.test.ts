@@ -38,6 +38,23 @@ describe('mergePreview', () => {
   })
 })
 
+describe('mergePreview with a pasted listing', () => {
+  const pasted = { name: 'Residensi Contoh', rent: 1800, arrangement: 'room' as const, depositSecurity: 3600, depositUtility: 900, minTenancy: 12, available: '2027-02-01', internetIncluded: true, photos: ['https://cdn.test/1.jpg', 'https://cdn.test/2.jpg'], links: ['https://www.mudah.my/a.htm'] }
+  it('fills the deposits, terms, photos and links too, and says so', () => {
+    const { next, filled } = mergePreview(blank, pasted, blank)
+    expect(next).toMatchObject({ rent: 1800, arrangement: 'room', depositSecurity: 3600, depositAdvance: 0, depositUtility: 900, minTenancy: 12, available: '2027-02-01', internetIncluded: true, photos: pasted.photos, url: 'https://www.mudah.my/a.htm', links: [] })
+    expect(filled).toEqual(['name', 'rent', 'whole unit or room', 'deposits', 'minimum stay', 'available date', 'what is included', '2 photos', 'link'])
+  })
+  it('adds a second site’s link and photos to the ones already there, once each', () => {
+    const cur = { ...blank, name: 'Mine', rent: 1700, url: LINK, photos: ['https://cdn.test/1.jpg'] }
+    const { next, filled } = mergePreview(cur, pasted, null)
+    expect(next).toMatchObject({ name: 'Mine', rent: 1700, url: LINK, links: ['https://www.mudah.my/a.htm'], photos: ['https://cdn.test/1.jpg', 'https://cdn.test/2.jpg'] })
+    expect(filled).toContain('photo'); expect(filled).toContain('link')
+    expect(mergePreview(next, pasted, null).filled).toEqual([]) // pasting the same thing again changes nothing
+  })
+  it('keeps typed deposits', () => expect(mergePreview({ ...blank, depositSecurity: 1000 }, pasted, blank).next.depositSecurity).toBe(1000))
+})
+
 describe('isListingLink', () => {
   it('knows PropertyGuru listing links', () => {
     expect(isListingLink(LINK)).toBe(true)
