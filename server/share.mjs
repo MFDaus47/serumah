@@ -47,6 +47,7 @@ export function renderShare(p) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${esc(name)} · Serumah</title><link rel="icon" href="/favicon.png"><style>${CSS}</style></head><body><main>
 <h1>${esc(name)}</h1><p class="sub">${esc(where.join(' · '))}</p>
 ${photos.length ? `<div class="photos">${photos.map((s, i) => `<img src="${esc(s)}" alt="Photo ${i + 1}" loading="lazy" referrerpolicy="no-referrer">`).join('')}</div>` : ''}
+${photos.length && /mapillary\.com\/app\/\?pKey=\d/.test(String(p.notes ?? '')) ? '<p class="note">Some photos are by <a href="https://www.mapillary.com" rel="noreferrer">Mapillary</a> contributors, CC BY-SA 4.0.</p>' : ''}
 <section class="card"><div class="rent">${rm(p.rent)} <small>a month${p.arrangement === 'room' ? ' for a room' : ''}</small></div>
 ${rows([['Type', esc(text(p.type, 60) || (p.arrangement === 'room' ? 'Room' : 'Whole unit'))], ['Bedrooms', esc(Number(p.bedrooms) || 0)], ['Bathrooms', esc(Number(p.bathrooms) || 0)], ['Furnishing', esc(text(p.furnishing, 40))],
   p.available && ['Available from', esc(text(p.available, 30))], Number(p.minTenancy) > 0 && ['Minimum tenancy', esc(Number(p.minTenancy)) + ' months'],

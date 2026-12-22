@@ -9,6 +9,8 @@ import { STAGE, TRACK, compareSet, comparePicks, rejectedLast, stage } from '../
 import { around, useSnapshot } from '../lib/neighbourhood'
 import { geocode, reverseArea } from '../lib/geo'
 import { LinkPrefill } from '../LinkPrefill'
+import { StreetPhotos } from '../StreetPhotos'
+import { creditLine, withCredit, type StreetPhoto } from '../lib/streetphotos'
 import { PinBlock } from '../map/PinPicker'
 import { useLayout } from '../lib/useLayout'
 import { pastedImages } from '../lib/paste'
@@ -22,7 +24,7 @@ const blank = (): Property => ({
   otherCharges: 0, minTenancy: 6, available: '', photos: [], notes: '', status: 'Considering', favourite: false, contacted: false, viewed: false, demo: false, updatedAt: '',
 })
 
-function shrink(file: File): Promise<string> {
+function shrink(file: Blob): Promise<string> {
   return new Promise((res, rej) => {
     const img = new Image(), url = URL.createObjectURL(file)
     img.onload = () => {
@@ -180,6 +182,11 @@ export default function Properties() {
     setPhotoBusy(false); setEdit((cur) => (cur ? { ...cur, photos: [...cur.photos, ...ph] } : cur))
     return ph.length
   }
+  // A street photo picked from Mapillary: resized like any photo, with its credit added to the notes (the licence asks for one).
+  const addStreetPhoto = async (picture: Blob, p: StreetPhoto) => {
+    const photo = await shrink(picture)
+    setEdit((cur) => (cur ? { ...cur, photos: [...cur.photos, photo], notes: withCredit(cur.notes, creditLine(p.by, p.id)) } : cur))
+  }
   // Ctrl+V anywhere in the open form: right-click "Copy image" on a listing site, then paste here. Paste again for the next one.
   useEffect(() => {
     if (!edit) return
@@ -319,12 +326,13 @@ export default function Properties() {
             <div className="sm:col-span-3"><span className="lbl">Photos (resized and saved with the listing): add files, paste an image with Ctrl+V, or paste an image link</span>
               <div className="flex flex-wrap gap-2">{edit.photos.map((ph, i) => <div key={i} className="pop relative"><img src={ph} alt={`Photo ${i + 1}`} loading="lazy" decoding="async" className="h-20 rounded-xl" /><button className="tap absolute -right-1 -top-1 grid place-items-center rounded-full bg-white/95 px-2 text-xs shadow" aria-label={`Remove photo ${i + 1}`} onClick={() => setEdit({ ...edit, photos: edit.photos.filter((_, j) => j !== i) })}>✕</button></div>)}</div>
               {/* A styled label instead of the bare file input: a proper tap target, and on phones it offers camera or gallery. */}
-              <label className={`btn mt-2 ${photoBusy ? 'pointer-events-none opacity-60' : ''}`}>{photoBusy ? 'Resizing…' : '📷 Add photos'}
+              <div className="mt-2 flex flex-wrap items-start gap-2"><label className={`btn ${photoBusy ? 'pointer-events-none opacity-60' : ''}`}>{photoBusy ? 'Resizing…' : '📷 Add photos'}
                 <input type="file" accept="image/*" multiple className="sr-only" onChange={async (e) => {
                   const files = [...(e.target.files ?? [])]; e.target.value = ''
                   if (!files.length) return
                   await addPhotos(files)
                 }} /></label>
+              {edit.lat != null && edit.lng != null ? <StreetPhotos key={`${edit.lat},${edit.lng}`} lat={edit.lat} lng={edit.lng} onAdd={addStreetPhoto} /> : <p className="basis-full text-xs text-ink/55">Street photos need the listing on the map first: use Find on map or drop the pin above.</p>}</div>
               <input className="inp mt-2" type="url" inputMode="url" enterKeyHint="done" autoCapitalize="off" autoCorrect="off" placeholder="https://… image link, press Enter" onKeyDown={(e) => { if (e.key === 'Enter' && safeUrl(e.currentTarget.value)) { setEdit({ ...edit, photos: [...edit.photos, e.currentTarget.value] }); e.currentTarget.value = '' } }} /></div>
           </div>
         </Modal>)}

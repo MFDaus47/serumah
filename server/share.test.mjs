@@ -33,6 +33,13 @@ describe('share page', () => {
     expect(h).not.toContain('javascript:'); expect(h).not.toContain('insecure.example'); expect(h).not.toContain('text/html')
     expect(h).toContain('data:image/jpeg;base64,/9j/4AAQ'); expect(h).toContain('https://cdn.example/a.jpg')
   })
+  it('credits Mapillary when the notes say a photo came from there, without showing the notes', () => {
+    const photos = ['data:image/jpeg;base64,/9j/4AAQ']
+    const h = renderShare(listing({ photos, notes: 'Quiet street.\nPhoto: amy on Mapillary (CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1002' }))
+    expect(h).toContain('href="https://www.mapillary.com"'); expect(h).toContain('CC BY-SA 4.0')
+    expect(h).not.toContain('Quiet street'); expect(h).not.toContain('amy') // the notes stay private
+    expect(renderShare(listing({ photos }))).not.toContain('Mapillary') // no credit when nothing came from there
+  })
   it('copes with a listing that is nearly empty, and with a place outside the Klang Valley', () => {
     expect(renderShare({ id: 'x' })).toContain('Listing')
     expect(renderShare(listing({ lat: 51.5, lng: -0.1 }))).not.toContain('/tiles/') // the tile route would refuse these

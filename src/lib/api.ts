@@ -1,6 +1,8 @@
 import type { Furnishing, Saved } from '../types'
 import type { Rush } from './rush'
 import type { Range } from './carareas'
+import type { Place } from './places'
+import type { StreetPhoto } from './streetphotos'
 
 const KEY = 'rentfriend-code'
 export const getCode = () => localStorage.getItem(KEY) ?? ''
@@ -73,6 +75,31 @@ export const api = {
     if (r.status === 503) throw Object.assign(new TrafficOff(j.error), { code: j.code as string })
     if (!r.ok) throw new Error(j.error ?? 'Could not get drive ranges')
     return j.ranges
+  },
+  /** Matches for a typed place from TomTom, through the server. Only asked when OpenStreetMap finds nothing. Nothing is kept. */
+  async search(q: string): Promise<Place[]> {
+    const r = await call('/search', { method: 'POST', body: JSON.stringify({ q }) }), j = await body(r)
+    if (j.off) throw Object.assign(new TrafficOff('Place search needs a TomTom key on the server'), { code: 'off' })
+    if (r.status === 503) throw Object.assign(new TrafficOff(j.error), { code: j.code as string })
+    if (!r.ok) throw new Error(j.error ?? 'Could not search')
+    return (j.results as { lat: number; lng: number; label: string }[]).map((x) => ({ ...x, from: 'tomtom' as const }))
+  },
+  /** Street photos looking at a spot (Mapillary, through the server). Nothing is kept on the server. */
+  async streetPhotos(lat: number, lng: number): Promise<StreetPhoto[]> {
+    const r = await call('/streetphotos', { method: 'POST', body: JSON.stringify({ lat, lng }) }), j = await body(r)
+    if (j.off) throw Object.assign(new TrafficOff('Street photos need a Mapillary token on the server'), { code: 'off' })
+    if (r.status === 503) throw Object.assign(new TrafficOff(j.error), { code: j.code as string })
+    if (!r.ok) throw new Error(j.error ?? 'Could not look for street photos')
+    return j.results
+  },
+  /** One street photo as an image, to save with a listing. */
+  async streetPhoto(id: string): Promise<Blob> {
+    const r = await call('/streetphoto', { method: 'POST', body: JSON.stringify({ id }) })
+    if (r.ok && /^image\//.test(r.headers.get('content-type') ?? '')) return r.blob()
+    const j = await body(r)
+    if (j.off) throw Object.assign(new TrafficOff('Street photos need a Mapillary token on the server'), { code: 'off' })
+    if (r.status === 503) throw Object.assign(new TrafficOff(j.error), { code: j.code as string })
+    throw new Error(j.error ?? 'Could not get that photo')
   },
   /** Share links: listing id -> secret address. The address opens a read-only page for anyone, no code needed. */
   async shares(): Promise<Record<string, string>> { const r = await call('/share'); if (!r.ok) throw new Error('Could not load share links'); return body(r) },

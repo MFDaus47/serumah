@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { useApp } from '../store'
 import { ckey, liveWorkplaces, nearestStations } from './calc'
 import { geocode, reverseArea, route } from './geo'
+import { stripFiller } from './places'
 import { api, NoServer, TrafficOff } from './api'
 import { getRush, putRush, rushKey } from './rush'
 import type { Commute, Mode } from '../types'
@@ -17,7 +18,7 @@ export function queries(name: string, address: string) {
   const parts = address.split(',').map((x) => x.trim()).filter(Boolean)
   const city = parts.slice(-3, -1).join(', ')
   const drops = [0, 1, 2].map((k) => parts.slice(k).join(', ')).filter((_, k) => parts.length - k >= 4)
-  return [...new Set([...drops, ...drops.map((d) => d.replace(/\bSection\b/gi, 'Seksyen')), `${name}, ${city}`])].filter((q) => q.length > 3)
+  return [...new Set([...drops, ...drops.map((d) => d.replace(/\bSection\b/gi, 'Seksyen')), ...[name, stripFiller(name)].filter(Boolean).map((n) => `${n}, ${city}`)])].filter((q) => q.length > 3)
 }
 
 export interface Auto { status: string; retry: () => void; lost: string[] }
