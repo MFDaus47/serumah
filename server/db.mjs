@@ -4,8 +4,8 @@ import { join } from 'node:path'
 import { fromCsv, toCsv } from './csv.mjs'
 
 export const TABLES = {
-  tenants: [['id', 's'], ['name', 's'], ['status', 's'], ['workplaceId', 's'], ['notes', 's']],
-  workplaces: [['id', 's'], ['name', 's'], ['company', 's'], ['address', 's'], ['lat', 'N'], ['lng', 'N'], ['geo', 'o'], ['description', 's'], ['hours', 's'], ['active', 'b'], ['color', 's']],
+  tenants: [['id', 's'], ['name', 's'], ['status', 's'], ['workplaceId', 's'], ['notes', 's'], ['way', 'o'], ['maxMin', 'N'], ['maxKm', 'N']],
+  workplaces: [['id', 's'], ['name', 's'], ['company', 's'], ['address', 's'], ['lat', 'N'], ['lng', 'N'], ['geo', 'o'], ['description', 's'], ['hours', 's'], ['active', 'b'], ['color', 's'], ['arrive', 'o'], ['leave', 'o']],
   properties: [
     ['id', 's'], ['name', 's'], ['address', 's'], ['area', 's'], ['areaAuto', 'b'], ['areaSig', 'o'], ['lat', 'N'], ['lng', 'N'], ['geo', 'o'],
     ['url', 's'], ['platform', 's'], ['rent', 'n'], ['type', 's'], ['arrangement', 's'], ['bedrooms', 'n'], ['bathrooms', 'n'], ['furnishing', 's'], ['facilities', 'j'],

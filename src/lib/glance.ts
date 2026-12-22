@@ -3,7 +3,7 @@ import type { Property } from '../types'
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 /** "2027-02-01" as "1 Feb 2027", read by hand so the time zone can never move the day. Anything else is shown as typed. */
-const day = (s: string) => {
+export const day = (s: string) => {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s)
   return m && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 31 ? `${+m[3]} ${MONTHS[+m[2] - 1]} ${m[1]}` : s
 }

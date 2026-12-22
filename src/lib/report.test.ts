@@ -5,6 +5,7 @@ import { seed } from './seed'
 import { buildReport, reportName } from './report'
 import { putRush } from './rush'
 import { mercatorView } from './mercator'
+import { CW, MAP_H } from './reportdraw'
 import { ckey, metres } from './calc'
 import { around, CATS, type Snapshot } from './neighbourhood'
 
@@ -20,16 +21,27 @@ describe('buildReport (the listing report, as a PDF)', () => {
     const s = st(), p = s.properties.find((x) => x.lat != null)!
     const t = latin1(buildReport(p, s, real as Snapshot, new Date('2026-12-12')))
     expect(t.startsWith('%PDF-1.4')).toBe(true)
-    for (const x of [p.name, 'Where the money goes', 'Getting to work', 'Around here', 'Food and cafes', 'A month, each', 'Move-in, each', 'Made 2026-12-12']) expect(t).toContain(x)
+    for (const x of [p.name, 'trip to work', 'Getting to work', 'Every route', 'What it costs', 'The home', 'Around here', 'Food and cafes', 'A month, each', 'Move-in, each', 'Against your other homes', 'About these numbers', '12 Dec 2026']) expect(t).toContain(x)
     for (const w of s.workplaces.filter((w) => w.active)) expect(t).toContain(w.name)
-    expect(t).toContain('timetable'); expect(t).toContain('up to') // the train times came from the timetable, with the worst case if you just miss one
+    expect(t).toContain('timetable'); expect(t).toContain('Leave home by'); expect(t).toContain('Last way home') // the train times came from the timetable
     expect(t).toContain('OpenStreetMap'); expect(t).toContain('Prasarana') // the sources it must credit
+  })
+  it('leaves out nearby places whose names the PDF letters cannot write', () => {
+    const s = st(), p = s.properties.find((x) => x.lat != null)!, snap = structuredClone(real) as Snapshot
+    const near = around(snap, p.lat!, p.lng!), odd = near[CATS[0][0]].list[0].name
+    const t = latin1(buildReport(p, s, JSON.parse(JSON.stringify(snap).replaceAll(JSON.stringify(odd), '"\u8336\u9910\u5ba4"')) as Snapshot))
+    expect(t).toContain('Food and cafes'); expect(t).not.toContain('???')
+  })
+  it('writes the names of the nearest stations in full', () => {
+    const s = st(), p = s.properties.find((x) => x.lat != null)!, name = 'Taman Perindustrian Puchong Utama'
+    s.stations = [...s.stations, { ...s.stations[0], name, lat: p.lat! + 0.0005, lng: p.lng! }]
+    expect(latin1(buildReport(p, s, real as Snapshot))).toContain(`(${name}) Tj`)
   })
   it('draws each train line in its own colour (the timetable stores them without a #)', () => {
     const s = st(), p = s.properties.find((x) => x.lat != null)!
     const t = latin1(buildReport(p, s, real as Snapshot))
     expect(t).toContain('0.835 0 0.196 rg') // Kelana Jaya Line, D50032
-    expect(t).toContain('0.518 0.741 0 rg') // KL Monorail Line, 84bd00
+    expect(t).toContain('1 0 1 rg') // Shah Alam Line, FF00FF
   })
   describe('car times from TomTom (kept in memory by the app, so only there when they have arrived)', () => {
     const now = '2026-12-12T00:00:00Z'
@@ -43,18 +55,23 @@ describe('buildReport (the listing report, as a PDF)', () => {
     it('shows the typical rush-hour time, the empty-road time, the drive home and who it came from', () => {
       const { put, text } = withDrives('a'); put('wp-ctc', 57, 61)
       const t = text()
-      expect(t).toContain('(57 min)'); expect(t).toContain('Empty road 10'); expect(t).toContain('home 61'); expect(t).toContain('TomTom'); expect(t).toContain('08:00')
-      expect(t).toContain('Empty road only') // the other workplaces have no rush-hour time yet, and must not read as if they did
+      expect(t).toContain('(57 min)'); expect(t).toContain('A normal morning'); expect(t).toContain('10 to 57 min'); expect(t).toContain('12 to 61 min'); expect(t).toContain('TomTom'); expect(t).toContain('08:00')
+      expect(t).toContain('Empty road, no rush-hour time yet') // the other workplaces have no rush-hour time yet, and must not read as if they did
     })
-    it('names the longest drive, by rush hour where known', () => {
-      const { put, text } = withDrives('b') // empty-road times are 14, 38 and 22, so CTC is the longest until CIMB's rush hour (45) overtakes it
-      expect(text()).toContain('Longest drive'); expect(text()).toContain('38 min to CTC Global')
-      put('wp-cimb', 45, 50)
-      expect(text()).toContain('45 min to Menara CIMB'); expect(text()).not.toContain('38 min to CTC Global')
+    it('shows each person against their own limits, distance included', () => {
+      const { s, p, text } = withDrives('e')
+      Object.assign(s.commutes[ckey(p.id, 'wp-ctc', 'driving')], { minutes: 24, distKm: 7 }); Object.assign(s.commutes[ckey(p.id, 'wp-isianpadu', 'driving')], { minutes: 22, distKm: 25 })
+      const t = text(); expect(t).toContain('(5 km too far) Tj'); expect(t).toContain('(Fine) Tj'); expect(t).toContain('is 5 km too far for Housemate 3'); expect(t).toMatch(/\(Works for \d of \d\) Tj/)
+      s.tenants = s.tenants.map((x) => (x.workplaceId === 'wp-isianpadu' ? { ...x, maxKm: 30 } : x)); expect(text()).not.toContain('km too far')
+    })
+    it('says each workplace\'s own hours, not one workplace\'s for all', () => {
+      const { s, put, text } = withDrives('f'); put('wp-cimb', 20, 20); putRush(ckey(s.properties.find((x) => x.lat != null)!.id, 'wp-ctc', 'driving'), 'f-wp-ctc', { toWork: 57, free: 10, home: 61, homeFree: 12, arrive: '09:30', leave: '19:00' })
+      s.workplaces = s.workplaces.map((w) => (w.id === 'wp-ctc' ? { ...w, arrive: '09:30', leave: '19:00' } : w))
+      expect(text()).toContain('There by 09:30'); expect(text()).toContain('Home from 19:00'); expect(text()).toContain('09:30 to 19:00')
     })
     it('falls back to the empty-road time, and says nothing about TomTom, when no rush-hour time has arrived', () => {
       const t = withDrives('c').text()
-      expect(t).toContain('Longest drive'); expect(t).toContain('empty roads'); expect(t).not.toContain('TomTom')
+      expect(t).toContain('empty road'); expect(t).not.toContain('TomTom')
     })
     it('does not use a time stored under an old pin position', () => {
       const { put, text } = withDrives('d'); put('wp-ctc', 99, 99, 'an-old-position')
@@ -70,7 +87,7 @@ describe('buildReport (the listing report, as a PDF)', () => {
     it('marks the nearest stations with a badge each, and draws no train line between stations', () => {
       const s = st(), p = s.properties.find((x) => x.lat != null)!
       const t = latin1(buildReport(p, s, real as Snapshot))
-      expect(t).toContain('Badges mark the nearest stations'); expect(t).toContain('straight-line distance')
+      expect(t).toContain('Badges mark the nearest stations'); expect(t).toContain('in a straight line')
       expect(t).not.toContain(' RG 2.8 w') // the stroke the old train lines were drawn with
       expect(latin1(buildReport(p, { ...s, stations: [] }, real as Snapshot))).not.toContain('Badges mark')
     })
@@ -79,17 +96,16 @@ describe('buildReport (the listing report, as a PDF)', () => {
       const t = latin1(buildReport(p, s, real as Snapshot))
       for (const w of s.workplaces.filter((w) => w.active)) expect(t.split(`(${w.name}) Tj`).length - 1).toBeGreaterThanOrEqual(2) // the key, and its card
     })
-    it('tells each train journey step by step, with straight-line walks called straight-line', () => {
+    it('tells each train journey step by step, with walks called estimates', () => {
       const s = st(), p = s.properties.find((x) => x.lat != null)!
       const t = latin1(buildReport(p, s, real as Snapshot))
-      for (const x of ['Walk to', 'Ride the', 'Get off at', 'straight line']) expect(t).toContain(x)
+      for (const x of ['Walk to', 'Kelana Jaya Line', 'Get off at', '\\(about ']) expect(t).toContain(x)
       expect(t).not.toMatch(/\d (m|km) walk/) // an earlier wording that read a straight line as a walk
     })
-    it('still tells the route where the timetable has no times for the lines (KTM and the airport line)', () => {
-      const s = st(), p = s.properties.find((x) => x.lat != null)!
-      s.workplaces = s.workplaces.filter((w) => w.id === 'wp-isianpadu')
-      const t = latin1(buildReport(p, s, real as Snapshot))
-      expect(t).toContain('no timetable'); expect(t).toContain('Ride the'); expect(t).toContain('Get off at')
+    it('says so where no train or bus goes, and whether each person drives', () => {
+      const s = st(), p = { ...s.properties.find((x) => x.lat != null)!, lat: 2.72, lng: 101.25 }
+      s.tenants = s.tenants.map((x) => ({ ...x, way: x.workplaceId === 'wp-ctc' ? 'train' : undefined }))
+      const t = latin1(buildReport(p, s, real as Snapshot)); expect(t).toContain('No route'); expect(t).toContain('by train or bus'); expect(t).toContain('by car')
     })
     it('has no map without a pin, and none when there is no workplace to go to', () => {
       const s = st(), p = s.properties.find((x) => x.lat != null)!
@@ -137,7 +153,7 @@ describe('buildReport (the listing report, as a PDF)', () => {
       expect(bare).not.toContain(roadStroke); expect(bare).not.toContain('OSRM')
     })
     it('cuts everything drawn on the map at its edge, so a route that wanders off cannot spill onto the page', () => {
-      const clips = (t: string) => (t.match(/re W n/g) ?? []).length
+      const clips = (t: string) => (t.match(/ W n/g) ?? []).length
       expect(clips(make({ jpeg, view, roads: [] }).t)).toBeGreaterThanOrEqual(2) // the picture's own crop, and the clip over the lines and labels
       expect(clips(make().t)).toBe(0)
     })
@@ -145,16 +161,16 @@ describe('buildReport (the listing report, as a PDF)', () => {
       const { t } = make({ jpeg: 'data:text/html;base64,AAAA', view, roads: [] })
       expect(t).toContain('Schematic map'); expect(t).not.toContain('Street map')
     })
-    it('still fits two pages with the street map, for the usual three workplaces', () => {
+    it('still fits five pages with the street map, for the usual three workplaces', () => {
       const s = st(), p = s.properties.find((x) => x.lat != null)!
-      expect(pages(latin1(buildReport(p, s, real as Snapshot, undefined, { jpeg, view, roads: [road, road, road] } as never)))).toBeLessThanOrEqual(2)
+      expect(pages(latin1(buildReport(p, s, real as Snapshot, undefined, { jpeg, view, roads: [road, road, road] } as never)))).toBeLessThanOrEqual(5)
     })
   })
-  it('stays short: two pages for the usual three workplaces, three even with six', () => {
+  it('stays short: five pages for the usual three workplaces, six even with six', () => {
     const s = st(), p = s.properties.find((x) => x.lat != null)!
-    expect(pages(latin1(buildReport(p, s, real as Snapshot)))).toBeLessThanOrEqual(2)
+    expect(pages(latin1(buildReport(p, s, real as Snapshot)))).toBeLessThanOrEqual(5)
     s.workplaces = [...s.workplaces, ...s.workplaces].map((w, i) => ({ ...w, id: `${w.id}-${i}`, name: `${w.name} ${i}` }))
-    expect(pages(latin1(buildReport(p, s, real as Snapshot)))).toBeLessThanOrEqual(3)
+    expect(pages(latin1(buildReport(p, s, real as Snapshot)))).toBeLessThanOrEqual(6)
   })
   it('has no route for a workplace whose housemates are not participating', () => {
     const s = st(), p = s.properties.find((x) => x.lat != null)!
@@ -185,13 +201,41 @@ describe('buildReport (the listing report, as a PDF)', () => {
     const t = latin1(buildReport(p, s))
     expect(t).toContain('/URI (https://www.mudah.my/a.htm)'); expect(t).toContain('/URI (https://www.ibilik.my/b)')
     expect(t).toContain('(Mudah) Tj'); expect(t).toContain('(iBilik) Tj')
-    expect(t).toContain('(estimated deposits) Tj'); expect(t).toContain('Security deposit \\(estimate\\)')
+    expect(t).toContain('(partly estimated) Tj'); expect(t).toContain('Security deposit \\(estimate\\)')
   })
   it('credits the street photo when that is the picture shown, and only then', () => {
     const s = st(), p = { ...s.properties[0], url: '', photos: [], street: jpeg, streetCredit: 'Photo: amy on Mapillary (CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=12' }
     const t = latin1(buildReport(p, s))
     expect(t).toContain('/Filter /DCTDecode'); expect(t).toContain('Street photo: amy on Mapillary \\(CC BY-SA 4.0\\)'); expect(t).toContain('/URI (https://www.mapillary.com/app/?pKey=12)')
     expect(latin1(buildReport({ ...p, photos: [jpeg] }, s))).not.toContain('Mapillary')
+  })
+  it('never writes over the page number at the bottom of a page', () => {
+    const s = st(), p = { ...s.properties.find((x) => x.lat != null)!, facilities: Array.from({ length: 30 }, (_, i) => `Facility number ${i}`), name: 'A very long name for a condominium that needs more than one line to write it all out' }
+    const view = mercatorView([[3.1337, 101.6866], [3.0738, 101.5183]], { w: CW, h: MAP_H }, 22)
+    for (const k of [1, 2, 3]) for (const art of [undefined, { jpeg, view, roads: [] }]) {
+      const many = { ...s, workplaces: Array.from({ length: k }, (_, j) => s.workplaces.map((w) => ({ ...w, id: `${w.id}${j}` }))).flat() }
+      for (const pg of latin1(buildReport(p, many, real as Snapshot, undefined, art)).split('/Type /Page /Parent')) {
+        const low = [...pg.matchAll(/ [\d.]+ ([\d.]+) Td \(([^)]*)/g)].filter((m) => +m[1] < 46).map((m) => m[2]) // points from the bottom of the page
+        for (const x of low) expect(x).toMatch(/^Serumah|^Page \d/)
+      }
+    }
+  })
+  it('shows what each person pays when somebody joins or drops out, but not for a private room', () => {
+    const s = st(), p = { ...s.properties[0], rent: 2000, utilitiesIncluded: true, internetIncluded: true }
+    const t = latin1(buildReport(p, s)); expect(t).toContain('If the group changes'); expect(t).toContain('(RM400) Tj'); expect(t).toContain('(RM500) Tj') // five people, then four
+    expect(latin1(buildReport({ ...p, arrangement: 'room' }, s))).not.toContain('If the group changes')
+  })
+  it('puts it among the other saved homes, best first, without the rejected ones; and leaves that out when it is the only home', () => {
+    const s = st(), [a, b, c, d] = s.properties; c.status = 'Rejected'
+    const t = latin1(buildReport(a, s, real as Snapshot)), part = t.slice(t.indexOf('(Against your other homes) Tj'), t.indexOf('(About these numbers) Tj'))
+    expect(part).toContain(a.name); expect(part).toContain(b.name); expect(part).toContain('Private room'); expect(part).not.toContain(c.name); expect(d.status).not.toBe('Rejected')
+    expect(latin1(buildReport(a, { ...s, properties: [a] }, real as Snapshot))).not.toContain('Against your other homes')
+  })
+  it('gives the verdict and says what is good and what to know', () => {
+    const s = st(), p = { ...s.properties.find((x) => x.lat != null)!, minTenancy: 12 }
+    for (const w of ['wp-cimb', 'wp-ctc', 'wp-isianpadu']) s.commutes[ckey(p.id, w, 'driving')] = { minutes: 12, distKm: 6, source: 'routing', updatedAt: '', sig: 'z' }
+    const t = latin1(buildReport(p, s, real as Snapshot))
+    for (const x of ['(Good fit) Tj', 'good about it', 'Worth knowing', 'Minimum tenancy is 12 months']) expect(t).toContain(x)
   })
   it('says a private room is not divided, and which costs the listing includes', () => {
     const s = st(), p = { ...s.properties[0], arrangement: 'room' as const, utilitiesIncluded: true }

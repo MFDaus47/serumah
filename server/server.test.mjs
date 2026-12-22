@@ -8,8 +8,8 @@ import { fromCsv, parseCsv, toCsv } from './csv.mjs'
 import { TABLES } from './db.mjs'
 
 const state = () => ({
-  tenants: [{ id: 't1', name: 'Sam, "the" one', status: 'Likely', workplaceId: '', notes: 'line1\nline2' }],
-  workplaces: [{ id: 'w1', name: 'HQ', company: '', address: 'KL', lat: 3.1, lng: 101.6, description: '', hours: '', active: true, color: '#fff' }],
+  tenants: [{ id: 't1', name: 'Sam, "the" one', status: 'Likely', workplaceId: '', notes: 'line1\nline2', way: 'train', maxMin: 45, maxKm: 18 }],
+  workplaces: [{ id: 'w1', name: 'HQ', company: '', address: 'KL', lat: 3.1, lng: 101.6, description: '', hours: '', active: true, color: '#fff', arrive: '09:30', leave: '17:00' }],
   properties: [{ id: 'p1', name: '=HYPERLINK("http://x")', address: '', area: 'Bangsar', rent: 1400, facilities: ['Pool', 'Gym, big'], photos: [], links: ['https://a.com/x', 'https://b.com/y'], depositsExact: true, street: 'data:image/jpeg;base64,AA', streetCredit: 'Photo: amy', streetSig: '3.12000,101.67000', lat: 3.12, lng: 101.67, favourite: true, utilitiesIncluded: false, demo: false }],
   settings: { allowance: 1200, headcount: null }, scenarios: [], commutes: { 'p1|w1|driving': { minutes: 9 } }, walk: {},
 })
@@ -220,6 +220,29 @@ describe('rush-hour times kept on the server (the owner’s choice for a private
   })
 })
 
+describe('each workplace has its own hours', () => {
+  const summary = () => new Response(JSON.stringify({ routes: [{ summary: { noTrafficTravelTimeInSeconds: 1200, historicTrafficTravelTimeInSeconds: 1800 } }] }))
+  const outline = () => new Response(JSON.stringify({ reachableRange: { boundary: [[3.1, 101.5], [3.2, 101.6], [3.0, 101.7]].map(([latitude, longitude]) => ({ latitude, longitude })) } }))
+  const run = async (reply, work) => {
+    const dir = mkdtempSync(join(tmpdir(), 'rf-hours-')), urls = []
+    const a = createApp({ dataDir: dir, tomtomKey: 'k', tomtomGapMs: 0, trafficFetch: async (u) => { urls.push(new URL(u)); return reply() } }); await new Promise((r) => a.listen(0, '127.0.0.1', r))
+    const post = async (path, o) => (await fetch(`http://127.0.0.1:${a.address().port}/api/${path}`, { method: 'POST', body: JSON.stringify({ from: { lat: 3.1, lng: 101.6 }, to: { lat: 3.2, lng: 101.7 }, ...o }) })).json()
+    await work(post, urls); a.close(); rmSync(dir, { recursive: true, force: true })
+  }
+  it('asks for the rush at those hours, and keeps each pair of hours apart', () => run(summary, async (post, urls) => {
+    expect(await post('traffic', { arrive: '09:30', leave: '17:15' })).toMatchObject({ arrive: '09:30', leave: '17:15' })
+    expect(urls[0].searchParams.get('arriveAt')).toContain('T09:30:00'); expect(urls[1].searchParams.get('departAt')).toContain('T17:15:00')
+    expect(await post('traffic', {})).toMatchObject({ arrive: '08:00', leave: '18:00' }); expect(urls).toHaveLength(4)
+    expect((await post('traffic', { arrive: '09:30', leave: '17:15' })).cached).toBe(true); expect(urls).toHaveLength(4)
+  }))
+  it('falls back to the usual hours when sent something that is not a time', () => run(summary, async (post) => {
+    expect(await post('traffic', { arrive: '9am', leave: '18:00&key=x' })).toMatchObject({ arrive: '08:00', leave: '18:00' })
+  }))
+  it('uses the leaving time for how far you can drive', () => run(outline, async (post, urls) => {
+    await post('reach', { minutes: [15], leave: '16:45' }); expect(urls[0].searchParams.get('departAt')).toContain('T16:45:00')
+  }))
+})
+
 describe('how far you can drive (TomTom reachable range)', () => {
   const range = (pts) => new Response(JSON.stringify({ reachableRange: { center: { latitude: 3.1, longitude: 101.6 }, boundary: pts.map(([latitude, longitude]) => ({ latitude, longitude })) } }))
   it('asks once per time budget, leaving at 6 pm on a typical day, and returns each outline as [lat, lng] pairs', async () => {
@@ -250,6 +273,14 @@ describe('how far you can drive (TomTom reachable range)', () => {
 })
 
 describe('staying under TomTom\'s requests-per-second limit', () => {
+  it('asks once more after a hiccup (a server error or a dropped connection), and then gives up', async () => {
+    const answers = [{ status: 500 }, new Error('socket hang up'), { status: 200 }], calls = []
+    const go = paced(async (u) => { calls.push(u); const a = answers.shift(); if (a instanceof Error) throw a; return a }, 0)
+    await expect(go('a')).rejects.toThrow('socket hang up'); expect(calls).toEqual(['a', 'a']) // 500, then dropped: that was the second try
+    answers.unshift(new Error('socket hang up')); expect((await go('b')).status).toBe(200)
+    const no = new AbortController(); no.abort(); answers.push(new Error('aborted'), { status: 200 })
+    await expect(go('c', { signal: no.signal })).rejects.toThrow('aborted'); expect(calls.filter((x) => x === 'c')).toHaveLength(1) // out of time: no second try
+  })
   it('starts calls at least one gap apart, however many are asked for at once', async () => {
     const at = [], f = paced(async () => { at.push(Date.now()); return new Response('{}') }, 40)
     await Promise.all(Array.from({ length: 5 }, () => f('u')))

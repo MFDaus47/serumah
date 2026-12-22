@@ -10,6 +10,7 @@ describe('text measuring', () => {
   it('measures Helvetica from its published widths, bold wider', () => {
     expect(textWidth('Hello', 10)).toBeCloseTo(22.78, 2) // H722 e556 l222 l222 o556
     expect(textWidth('Hello', 10, true)).toBeCloseTo(24.45, 2) // H722 e556 l278 l278 o611
+    expect(textWidth('’', 10)).toBeCloseTo(2.22, 2); expect(textWidth('’', 10, true)).toBeCloseTo(2.78, 2); expect(textWidth('“', 10)).toBeCloseTo(3.33, 2); expect(textWidth('“', 10, true)).toBeCloseTo(5, 2) // curly quotes are narrow
   })
   it('cuts a long line with an ellipsis so it fits, and leaves a short one alone', () => {
     expect(fitText('Short', 10, false, 200)).toBe('Short')

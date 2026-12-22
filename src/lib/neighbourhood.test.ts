@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import real from '../data/neighbourhood.json'
-import { around, CATS, type Snapshot } from './neighbourhood'
+import { NEED_M, needsOf, around, CATS, type Snapshot } from './neighbourhood'
 
 // a tiny snapshot: positions are whole units of 0.0001 degree from the corner (2.5, 101.1)
 const snap = (c: Record<string, [number[], string[]]>): Snapshot => ({ v: 2, source: '', fetched: '', south: 2.5, west: 101.1, unit: 1e-4, cats: Object.fromEntries(Object.entries(c).map(([k, [p, n]]) => [k, { p, n }])) })
@@ -39,5 +39,12 @@ describe('the real snapshot', () => {
   })
   it('finds a lively area livelier than a quiet one', () => {
     expect(around(s, 3.1103, 101.6643).food.count).toBeGreaterThan(around(s, 3.1, 101.63).food.count * 3) // Bangsar South vs Section 13 PJ
+  })
+})
+
+describe('needsOf (daily needs within a short walk)', () => {
+  const a = (nearest: number | null) => ({ count: 0, nearest, list: [] })
+  it('counts the kinds with a place close enough, and names the missing ones', () => {
+    expect(needsOf({ food: a(80), grocery: a(NEED_M), gym: a(NEED_M + 1), laundry: a(null), mosque: a(300) })).toEqual({ have: 3, of: 5, missing: ['gym', 'laundry'] })
   })
 })

@@ -17,11 +17,6 @@ async function nominatim(url: string) {
   return getJson(url)
 }
 
-export async function geocode(q: string): Promise<{ lat: number; lng: number; label: string } | null> {
-  const j = await nominatim(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=my&q=${encodeURIComponent(q)}`)
-  return j[0] ? { lat: +j[0].lat, lng: +j[0].lon, label: j[0].display_name } : null
-}
-
 /** Up to five matches for a typed place, leaning towards the Klang Valley (a lean, not a wall: the page drops what falls outside). */
 export async function searchOsm(q: string): Promise<Place[]> {
   const j = await nominatim(`https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=my&viewbox=101.2,3.7,102,2.6&q=${encodeURIComponent(q)}`)
@@ -60,10 +55,4 @@ export function parseCoords(v: string): [number, number] | null {
   if (!m) return null
   const lat = +m[1], lng = +m[2]
   return Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? [lat, lng] : null
-}
-
-/** Which system each Wikidata line belongs to (same table as scripts/build-stations.py). */
-export const LINE_KIND: Record<string, StationKind> = {
-  'Ampang line': 'LRT', 'Sri Petaling line': 'LRT', 'Kelana Jaya line': 'LRT', 'Shah Alam line': 'LRT', 'Kajang line': 'MRT', 'Putrajaya line': 'MRT', 'MRT Circle Line': 'MRT',
-  'KL Monorail': 'Monorail', 'KTM ETS': 'KTM', 'KTM West Coast railway line': 'KTM', 'Seremban Line': 'KTM', 'Port Klang Line': 'KTM', 'Skypark Link': 'KTM', 'KLIA Ekspres': 'ERL', 'KLIA Transit': 'ERL',
 }

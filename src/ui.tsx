@@ -38,7 +38,7 @@ export const Badge = ({ children, tone = 'slate' }: { children: ReactNode; tone?
 }
 
 /** The fit label with the first two reasons behind it. */
-export const FitLine = ({ fit }: { fit: Fit }) => <span className="fit" data-tone={fit.tone}><b>{fit.label}</b><span className="truncate">{fit.reasons.slice(0, 2).join(' · ')}</span></span>
+export const FitLine = ({ fit }: { fit: Fit }) => <span className="fit" data-tone={fit.tone}><b>{fit.label}</b><span className="truncate">{fit.reasons.slice(0, 2).join(', ')}</span></span>
 
 /** One coloured tag per system the station serves (LRT, MRT, …). */
 export const Tags = ({ s }: { s: Pick<Station, 'kind' | 'kinds'> }) => (

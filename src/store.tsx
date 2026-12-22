@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import type { AppState, Saved } from './types'
 import { seed } from './lib/seed'
 import { api, Conflict, Locked, setCode, takeInvite } from './lib/api'
+import { byHand, merge3 } from './lib/merge'
 
 const KEY = 'rentfriend-v1', OLD_KEY = 'rental-finder-v1'
 
@@ -88,10 +89,15 @@ export function Provider({ children }: { children: ReactNode }) {
     await boot(); return ''
   }
 
-  const reload = async (msg: string) => {
+  /** Fetch what is on the server and put anything of ours that is not saved yet on top of it (see lib/merge.ts). Undo steps are carried over the same way. */
+  const pull = async () => {
     const r = await api.load()
     if (!r.state) return
-    const s = normalize(r.state); rev.current = r.rev; hist.current = []; apply(s); synced.current = s; setSync('saved'); bump((n) => n + 1); toast(msg)
+    const theirs = normalize(r.state), base = synced.current, over = (mine: AppState) => (base ? merge3(base, mine, theirs) : theirs)
+    hist.current = base ? hist.current.map(over) : []
+    rev.current = r.rev; synced.current = theirs; apply(over(cur.current)); bump((n) => n + 1)
+    if (!base || byHand(base, theirs)) toast('A housemate made changes. Updated.')
+    if (cur.current === theirs) setSync('saved') // otherwise ours is saved next
   }
 
   // ---- save: server in the background, this browser always as a cache -------------------------
@@ -106,7 +112,7 @@ export function Provider({ children }: { children: ReactNode }) {
       saving.current = true; setSync('saving')
       try { rev.current = await api.save(rev.current, toSaved(snap)); synced.current = snap; setSync('saved') }
       catch (e) {
-        if (e instanceof Conflict) await reload('Someone else saved first. Loaded their latest version.').catch(() => setSync('offline'))
+        if (e instanceof Conflict) await pull().catch(() => setSync('offline'))
         else if (e instanceof Locked) setPhase('locked')
         else { setSync('offline'); setTimeout(() => setTick((n) => n + 1), 5000) }
       } finally { saving.current = false; if (cur.current !== synced.current) setTick((n) => n + 1) }
@@ -119,7 +125,7 @@ export function Provider({ children }: { children: ReactNode }) {
     if (mode !== 'server' || phase !== 'ready') return
     const id = setInterval(async () => {
       if (saving.current || cur.current !== synced.current || document.hidden) return
-      try { if ((await api.rev()) !== rev.current) await reload('A housemate made changes. Updated.') } catch { /* try again next time */ }
+      try { if ((await api.rev()) !== rev.current) await pull() } catch { /* try again next time */ }
     }, 15000)
     return () => clearInterval(id)
   }, [mode, phase]) // eslint-disable-line react-hooks/exhaustive-deps

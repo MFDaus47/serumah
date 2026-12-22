@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findPlaces, searchVariants, stripFiller, type Place } from './places'
-import { queries } from './auto'
+import { findHome, findPlaces, queries, searchVariants, stripFiller, type Place } from './places'
 
 const at = (lat: number, lng: number, label = 'x', from: Place['from'] = 'osm'): Place => ({ lat, lng, label, from })
 const KL = at(3.17, 101.65, 'Mont Kiara Aman'), PJ = at(3.1, 101.6, 'Pinnacle PJ'), PENANG = at(5.4, 100.3, 'Desa Green, Penang')
@@ -37,6 +36,44 @@ describe('geocoding queries for saved listings and workplaces', () => {
     const q = queries('Desa Green Serviced Apartment', 'Unit 3, Desa Green, Taman Desa, 58100 Kuala Lumpur, Malaysia')
     expect(q).toContain('Desa Green Serviced Apartment, Taman Desa, 58100 Kuala Lumpur')
     expect(q).toContain('Desa Green, Taman Desa, 58100 Kuala Lumpur')
+  })
+})
+
+describe('geocoding queries for addresses the way listing sites write them', () => {
+  const q = queries('Sri Putramas II, Jalan Kuching', 'Jalan Putramas 1, 51200, Kuala Lumpur')
+  it('try the building with its town, and the street as written', () => {
+    expect(q).toContain('Sri Putramas II, Kuala Lumpur')
+    expect(q).toContain('Jalan Putramas 1, 51200, Kuala Lumpur')
+  })
+  it('never ask without the town', () => { expect(q.filter((x) => !/Kuala Lumpur$/.test(x))).toEqual([]) })
+  it('keep the town and the state together', () => {
+    expect(queries('Ken Damansara Condo', 'Jalan SS2/72, 47300 Petaling Jaya, Selangor')).toContain('Ken Damansara, Petaling Jaya, Selangor')
+  })
+  it('do not settle for the middle of an area when the address names no street', () => {
+    const area = queries('Vista Bangsar', 'Bangsar South, Kuala Lumpur')
+    expect(area).toContain('Vista Bangsar, Kuala Lumpur'); expect(area).not.toContain('Bangsar South, Kuala Lumpur')
+  })
+})
+
+describe('findHome', () => {
+  const tt = at(3.18, 101.67, 'Sri Putramas Condominium, Jalan Dutamas 1, 51200 Kuala Lumpur', 'tomtom')
+  const home = ['Sri Putramas II, Jalan Kuching', 'Jalan Putramas 1, 51200, Kuala Lumpur'] as const
+  it('takes the first OpenStreetMap match and does not bother the backup', async () => {
+    let backup = 0
+    expect(await findHome(...home, { osm: async () => [KL], backup: async () => { backup++; return [] } })).toEqual(KL); expect(backup).toBe(0)
+  })
+  it('asks the backup when OpenStreetMap has nothing, and believes only a match with the building in its name', async () => {
+    const none = async () => [] as Place[]
+    expect(await findHome(...home, { osm: none, backup: async () => [PJ, tt] })).toEqual(tt)
+    expect(await findHome(...home, { osm: none, backup: async () => [PJ] })).toBeNull()
+  })
+  it('finds nothing, without an error, when the backup is off', async () => {
+    expect(await findHome(...home, { osm: async () => [], backup: async () => { throw new Error('off') } })).toBeNull()
+  })
+  it('passes on an OpenStreetMap failure only when the backup has no answer either', async () => {
+    const down = async () => { throw new Error('down') }
+    expect(await findHome(...home, { osm: down, backup: async () => [tt] })).toEqual(tt)
+    await expect(findHome(...home, { osm: down, backup: async () => [] })).rejects.toThrow('down')
   })
 })
 

@@ -27,75 +27,6 @@ export function nearestStations(p: Pt, stations: Station[], n = 3) {
   return out
 }
 
-// ---- Train routes -------------------------------------------------------------------------
-export interface TrainLeg { line: string; from: Station; to: Station }
-export interface TrainRoute { a: Station; b: Station; dA: number; dB: number; legs: TrainLeg[]; transfers: number }
-
-type LineGraph = Map<string, Map<string, Station[]>> // line -> neighbouring line -> stations where you can change
-const graphs = new WeakMap<Station[], LineGraph>()
-function lineGraph(stations: Station[]) {
-  let g = graphs.get(stations)
-  if (!g) {
-    g = new Map()
-    for (const s of stations) for (const x of s.lines ?? []) for (const y of s.lines ?? []) {
-      if (x === y) continue
-      if (!g.has(x)) g.set(x, new Map())
-      const m = g.get(x)!; m.set(y, [...(m.get(y) ?? []), s])
-    }
-    graphs.set(stations, g)
-  }
-  return g
-}
-
-/** Shortest chains of lines from `from` to `to`, at most `max` changes. */
-function lineChains(g: LineGraph, from: string, to: string, max: number) {
-  const out: string[][] = []
-  const walk = (chain: string[]) => {
-    const last = chain[chain.length - 1]
-    if (last === to) { out.push(chain); return }
-    if (chain.length > max) return
-    for (const next of g.get(last)?.keys() ?? []) if (!chain.includes(next)) walk([...chain, next])
-  }
-  walk([from])
-  return out
-}
-
-/**
- * Best way by train between a listing and a workplace, using the 3 nearest stations at each end.
- * Lines come from Wikidata; changes happen at stations that serve both lines. No journey time is implied.
- * null = no route within `maxTransfers` changes; undefined = no station data.
- */
-export function trainRoute(p: Pt, w: Pt, stations: Station[], maxTransfers = 2): TrainRoute | null | undefined {
-  const A = nearestStations(p, stations, 3), B = nearestStations(w, stations, 3)
-  if (!A.length || !B.length) return undefined
-  const g = lineGraph(stations)
-  let best: (TrainRoute & { score: number }) | null = null
-  for (const x of A) for (const y of B) {
-    if (x.s.id === y.s.id) continue
-    for (const la of x.s.lines ?? []) for (const lb of y.s.lines ?? []) {
-      for (const chain of lineChains(g, la, lb, maxTransfers)) {
-        const legs: TrainLeg[] = []; let at = x.s, ok = true
-        for (let i = 0; i < chain.length; i++) {
-          let to = y.s
-          if (i < chain.length - 1) { // pick the change station that wastes the least distance
-            const hubs = g.get(chain[i])?.get(chain[i + 1]) ?? []
-            if (!hubs.length) { ok = false; break }
-            to = hubs.reduce((m, h) => (haversine([at.lat, at.lng], [h.lat, h.lng]) + haversine([h.lat, h.lng], [y.s.lat, y.s.lng]) < haversine([at.lat, at.lng], [m.lat, m.lng]) + haversine([m.lat, m.lng], [y.s.lat, y.s.lng]) ? h : m))
-          }
-          if (to.id !== at.id || chain.length === 1) legs.push({ line: chain[i], from: at, to })
-          at = to
-        }
-        if (!ok || !legs.length) continue
-        const transfers = legs.length - 1, score = transfers * 2500 + x.d + y.d
-        if (!best || score < best.score) best = { a: x.s, b: y.s, dA: x.d, dB: y.d, legs, transfers, score }
-      }
-    }
-  }
-  if (!best) return null
-  const { score: _score, ...route } = best
-  return route
-}
-
 /** Rental duration in months (30.4375-day months) between ISO dates, inclusive of end day. */
 export function monthsBetween(start: string, end: string) {
   const d = (new Date(end).getTime() - new Date(start).getTime()) / 86400000 + 1
@@ -154,6 +85,3 @@ export const ckey = (p: string, w: string, m: Mode) => `${p}|${w}|${m}`
 
 /** Only web links may be opened from a listing: a pasted "javascript:" link must never run. */
 export const safeUrl = (u: string) => { try { const x = new URL(u); return x.protocol === 'http:' || x.protocol === 'https:' ? x.href : '' } catch { return '' } }
-
-/** Colour for a drive time: green = easy, amber = fine, red = long. Rush hour will be slower. */
-export const driveTone = (m: number | undefined) => (m == null ? '#94a3b8' : m <= 20 ? '#22c55e' : m <= 40 ? '#f59e0b' : '#ef4444')

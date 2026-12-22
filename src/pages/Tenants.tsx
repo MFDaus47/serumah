@@ -2,6 +2,7 @@ import { useApp, uid } from '../store'
 import { TENANT_STATUSES, type Tenant, type TenantStatus } from '../types'
 import { Avatar, Count, Empty, Title } from '../ui'
 import { headcount, pool } from '../lib/calc'
+import { MAX_KM, WAY_MAX } from '../lib/trips'
 
 const tone: Record<TenantStatus, string> = { Confirmed: '#34c759', Likely: '#30b0c7', Conditional: '#f59e0b', Unlikely: '#ef4444', 'Not Participating': '#94a3b8' }
 
@@ -24,11 +25,19 @@ export default function Tenants() {
       <select className="inp !w-auto !rounded-full !py-1" aria-label="Workplace" value={t.workplaceId} onChange={(e) => upd(t.id, { workplaceId: e.target.value })}>
         <option value="">No workplace</option>{st.workplaces.map((w) => <option key={w.id} value={w.id}>{w.name}{w.active ? '' : ' (hidden)'}</option>)}</select>
       <button className="btn btn-danger" onClick={() => remove(t)}>Remove</button>
+      {/* how this person gets to work, and how long and how far is too much: every fit label is worked out from these */}
+      {t.workplaceId && inPool.includes(t) && <div className="goes">
+        <div className="seg" role="radiogroup" aria-label={`How ${t.name} gets to work`}>{(['car', 'train'] as const).map((x) => <button key={x} type="button" role="radio" aria-checked={(t.way ?? 'car') === x} onClick={() => upd(t.id, { way: x })}>{x === 'car' ? 'Drives' : 'Train or bus'}</button>)}</div>
+        <label className="flex items-center gap-2 text-sm text-ink/60">up to
+          <input className="inp !w-[4.5rem] !py-1 text-center tabular-nums" type="number" inputMode="numeric" min={5} max={240} step={5} aria-label={`Longest trip ${t.name} accepts, in minutes`} placeholder={String(WAY_MAX[t.way ?? 'car'])} value={t.maxMin ?? ''} onFocus={(e) => e.target.select()} onChange={(e) => upd(t.id, { maxMin: e.target.value ? Math.min(240, Math.max(1, Math.floor(+e.target.value))) : undefined })} /> min{t.way === 'train' && ' each way'}</label>
+        {t.way !== 'train' && <label className="flex items-center gap-2 text-sm text-ink/60">and
+          <input className="inp !w-[4.5rem] !py-1 text-center tabular-nums" type="number" inputMode="numeric" min={1} max={200} step={5} aria-label={`Farthest drive ${t.name} accepts, in kilometres`} placeholder={String(MAX_KM)} value={t.maxKm ?? ''} onFocus={(e) => e.target.select()} onChange={(e) => upd(t.id, { maxKm: e.target.value ? Math.min(200, Math.max(1, Math.floor(+e.target.value))) : undefined })} /> km each way</label>}
+      </div>}
     </div>)
   const mine = st.tenants.filter((t) => inPool.includes(t)), others = st.tenants.filter((t) => !inPool.includes(t))
   return (
     <div>
-      <Title sub="Who might share the place. Costs are split between the people who count." right={<button className="btn btn-primary" onClick={() => set((s) => ({ tenants: [...s.tenants, { id: uid(), name: 'New housemate', status: 'Conditional', workplaceId: '', notes: '' }] }))}>+ Add housemate</button>}>Housemates</Title>
+      <Title sub="Who shares the place, how each of you gets to work, and how long is too long." right={<button className="btn btn-primary" onClick={() => set((s) => ({ tenants: [...s.tenants, { id: uid(), name: 'New housemate', status: 'Conditional', workplaceId: '', notes: '' }] }))}>+ Add housemate</button>}>Housemates</Title>
       <div className="card mb-5 flex flex-wrap items-center gap-6">
         <div className="text-center"><div className="text-5xl font-semibold tabular-nums tracking-tight text-signal"><Count value={n} /></div><div className="text-xs text-ink/50">splitting by</div></div>
         <div className="min-w-[16rem] flex-1 text-sm">

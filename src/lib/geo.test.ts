@@ -5,11 +5,11 @@ describe('OpenStreetMap lookups', () => {
   const load = async () => { vi.resetModules(); return import('./geo') } // each test starts with nobody waiting for a turn
 
   it('start at least a second apart, however many are asked for at once (the free search allows one a second)', async () => {
-    const { geocode, searchOsm, reverseArea } = await load()
+    const { searchOsm, reverseArea } = await load()
     vi.useFakeTimers()
     const starts: number[] = []
     vi.stubGlobal('fetch', vi.fn(async () => { starts.push(Date.now()); return new Response('[]') }))
-    const all = Promise.all([geocode('a'), searchOsm('b'), reverseArea(3.1, 101.6).catch(() => null)])
+    const all = Promise.all([searchOsm('a'), searchOsm('b'), reverseArea(3.1, 101.6).catch(() => null)])
     await vi.runAllTimersAsync(); await all
     expect(starts).toHaveLength(3)
     expect(starts[1] - starts[0]).toBeGreaterThanOrEqual(1000); expect(starts[2] - starts[1]).toBeGreaterThanOrEqual(1000)

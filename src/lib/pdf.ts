@@ -11,6 +11,7 @@ const REG = [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 33
 const BOLD = [278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 333, 333, 584, 584, 584, 611, 975,
   722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 333, 278, 333, 584, 556, 333,
   556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611, 611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500, 389, 280, 389, 584]
+const QUOTES: Record<number, [number, number]> = { 0x91: [222, 278], 0x92: [222, 278], 0x93: [333, 500], 0x94: [333, 500] } // ‘ ’ “ ”, regular and bold
 const WIDE: Record<number, number> = { 0xb7: 278, 0x96: 556, 0x97: 1000, 0x95: 350, 0x85: 1000, 0xa9: 737, 0xb0: 400, 0xb1: 584 } // · – — • … © ° ±
 const WIN: Record<number, number> = { 0x2013: 0x96, 0x2014: 0x97, 0x2018: 0x91, 0x2019: 0x92, 0x201c: 0x93, 0x201d: 0x94, 0x2022: 0x95, 0x2026: 0x85, 0x20ac: 0x80 }
 
@@ -23,12 +24,16 @@ function byteOf(ch: string): number {
   const base = ch.normalize('NFD')[0].charCodeAt(0)
   return base !== c && base >= 32 && base <= 126 ? base : 63
 }
+/** Whether every letter can be written: Chinese or Tamil, say, would come out as question marks. */
+export const writable = (s: string) => Array.from(s).every((ch) => ch === '?' || byteOf(ch) !== 63)
 const bytesOf = (s: string) => Array.from(s, byteOf)
 const esc = (s: string) => bytesOf(s).map((b) => (b === 40 || b === 41 || b === 92 ? '\\' : '') + String.fromCharCode(b)).join('')
 
+/** Big text is set a little tighter, as headlines are. */
+const tight = (size: number) => (size >= 16 ? -0.02 * size : 0)
 export function textWidth(s: string, size: number, bold = false): number {
   const table = bold ? BOLD : REG
-  return (bytesOf(s).reduce((w, b) => w + (b >= 32 && b <= 126 ? table[b - 32] : WIDE[b] ?? (bold ? 611 : 556)), 0) * size) / 1000
+  return (bytesOf(s).reduce((w, b) => w + (b >= 32 && b <= 126 ? table[b - 32] : QUOTES[b]?.[+bold] ?? WIDE[b] ?? (bold ? 611 : 556)), 0) * size) / 1000 + tight(size) * Array.from(s).length
 }
 /** The text cut short with an ellipsis so it is no wider than `max`. */
 export function fitText(s: string, size: number, bold: boolean, max: number): string {
@@ -90,14 +95,14 @@ export class Page {
     if (o.stroke) this.ops.push(`${rgb(o.stroke)} RG ${n(o.line ?? 1)} w`)
     this.ops.push(o.fill && o.stroke ? 'B' : o.fill ? 'f' : 'S')
   }
-  /** A rectangle, with rounded corners when `r` is given. */
-  rect(x: number, y: number, w: number, h: number, o: { fill?: Color; stroke?: Color; line?: number; r?: number }) {
-    const r = Math.min(o.r ?? 0, w / 2, h / 2), k = r * K, P = this.pt
-    this.ops.push(r > 0 ? [`${P(x + r, y)} m`, `${P(x + w - r, y)} l`, `${P(x + w - r + k, y)} ${P(x + w, y + r - k)} ${P(x + w, y + r)} c`, `${P(x + w, y + h - r)} l`,
+  private box(x: number, y: number, w: number, h: number, round = 0) {
+    const r = Math.min(round, w / 2, h / 2), k = r * K, P = this.pt
+    return r > 0 ? [`${P(x + r, y)} m`, `${P(x + w - r, y)} l`, `${P(x + w - r + k, y)} ${P(x + w, y + r - k)} ${P(x + w, y + r)} c`, `${P(x + w, y + h - r)} l`,
       `${P(x + w, y + h - r + k)} ${P(x + w - r + k, y + h)} ${P(x + w - r, y + h)} c`, `${P(x + r, y + h)} l`, `${P(x + r - k, y + h)} ${P(x, y + h - r + k)} ${P(x, y + h - r)} c`,
-      `${P(x, y + r)} l`, `${P(x, y + r - k)} ${P(x + r - k, y)} ${P(x + r, y)} c h`].join(' ') : `${P(x, y + h)} ${n(w)} ${n(h)} re`)
-    this.paint(o)
+      `${P(x, y + r)} l`, `${P(x, y + r - k)} ${P(x + r - k, y)} ${P(x + r, y)} c h`].join(' ') : `${P(x, y + h)} ${n(w)} ${n(h)} re`
   }
+  /** A rectangle, with rounded corners when `r` is given. */
+  rect(x: number, y: number, w: number, h: number, o: { fill?: Color; stroke?: Color; line?: number; r?: number }) { this.ops.push(this.box(x, y, w, h, o.r)); this.paint(o) }
   line(x1: number, y1: number, x2: number, y2: number, color: Color, width = 1) {
     this.ops.push(`${this.pt(x1, y1)} m ${this.pt(x2, y2)} l`); this.paint({ stroke: color, line: width })
   }
@@ -114,22 +119,27 @@ export class Page {
   }
   /** One line of text; `y` is its baseline. */
   text(s: string, x: number, y: number, o: { size?: number; bold?: boolean; color?: Color; align?: 'left' | 'right' | 'center' } = {}) {
-    const size = o.size ?? 10, w = textWidth(s, size, o.bold), left = o.align === 'right' ? x - w : o.align === 'center' ? x - w / 2 : x
-    this.ops.push(`${rgb(o.color ?? '#14204a')} rg BT /${o.bold ? 'F2' : 'F1'} ${n(size)} Tf ${this.pt(left, y)} Td (${esc(s)}) Tj ET`)
+    const size = o.size ?? 10, w = textWidth(s, size, o.bold), t = tight(size), left = o.align === 'right' ? x - w : o.align === 'center' ? x - w / 2 : x
+    this.ops.push(`${rgb(o.color ?? '#14204a')} rg BT /${o.bold ? 'F2' : 'F1'} ${n(size)} Tf ${t ? `${n(t)} Tc ` : ''}${this.pt(left, y)} Td (${esc(s)}) Tj${t ? ' 0 Tc' : ''} ET`)
   }
-  /** A photo filling the box (cropped to fit, never stretched). */
-  image(j: Jpeg, x: number, y: number, w: number, h: number) {
+  /** A photo filling the box (cropped to fit, never stretched), with rounded corners when `r` is given. */
+  image(j: Jpeg, x: number, y: number, w: number, h: number, r = 0) {
     const s = Math.max(w / j.w, h / j.h), dw = j.w * s, dh = j.h * s
-    this.ops.push(`q ${this.pt(x, y + h)} ${n(w)} ${n(h)} re W n ${n(dw)} 0 0 ${n(dh)} ${this.pt(x + (w - dw) / 2, y + (h + dh) / 2)} cm /Im${this.photos.push(j) - 1} Do Q`)
+    this.ops.push(`q ${this.box(x, y, w, h, r)} W n ${n(dw)} 0 0 ${n(dh)} ${this.pt(x + (w - dw) / 2, y + (h + dh) / 2)} cm /Im${this.photos.push(j) - 1} Do Q`)
   }
   /** Connected line segments as one path, with round joins and ends. */
   polyline(pts: readonly (readonly [number, number])[], color: Color, width = 1) {
     if (pts.length < 2) return
     this.ops.push('1 J 1 j', ...pts.map(([x, y], i) => `${this.pt(x, y)} ${i ? 'l' : 'm'}`)); this.paint({ stroke: color, line: width }); this.ops.push('0 J 0 j')
   }
+  /** A small line drawing from SVG path data (absolute M, L, C and Z only), `s` points to one unit, with round joins and ends. */
+  icon(d: string, x: number, y: number, s: number, color: Color, width = 1) {
+    const path = d.replace(/([MLCZ])([^MLCZ]*)/g, (_, c: string, v: string) => { const q = v.trim().split(/[\s,]+/).filter(Boolean).map(Number); return `${Array.from({ length: q.length / 2 }, (_, i) => this.pt(x + q[2 * i] * s, y + q[2 * i + 1] * s)).join(' ')} ${{ M: 'm', L: 'l', C: 'c', Z: 'h' }[c]} ` })
+    this.ops.push(`1 J 1 j ${path.trim()}`); this.paint({ stroke: color, line: width }); this.ops.push('0 J 0 j')
+  }
   /** Everything `draw` paints is cut off at the edge of this box. */
-  clip(x: number, y: number, w: number, h: number, draw: () => void) {
-    this.ops.push(`q ${this.pt(x, y + h)} ${n(w)} ${n(h)} re W n`); draw(); this.ops.push('Q')
+  clip(x: number, y: number, w: number, h: number, draw: () => void, r = 0) {
+    this.ops.push(`q ${this.box(x, y, w, h, r)} W n`); draw(); this.ops.push('Q')
   }
   /** A clickable box that opens a web address (other kinds of link are ignored). */
   link(x: number, y: number, w: number, h: number, url: string) {
