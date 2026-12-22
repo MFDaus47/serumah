@@ -1,4 +1,5 @@
 import type { StationKind } from '../types'
+import type { Place } from './places'
 
 /** fetch with a time limit, so one stuck server cannot freeze the background work. */
 async function getJson(url: string) {
@@ -7,9 +8,24 @@ async function getJson(url: string) {
   return r.json()
 }
 
+/** The free OpenStreetMap search allows one request a second, so every lookup waits its turn, whoever asked: the background
+ *  address search, a "Find on map" button and the area search all share it. */
+let nextAt = 0
+async function nominatim(url: string) {
+  const at = Math.max(Date.now(), nextAt); nextAt = at + 1100
+  if (at > Date.now()) await new Promise((r) => setTimeout(r, at - Date.now()))
+  return getJson(url)
+}
+
 export async function geocode(q: string): Promise<{ lat: number; lng: number; label: string } | null> {
-  const j = await getJson(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=my&q=${encodeURIComponent(q)}`)
+  const j = await nominatim(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=my&q=${encodeURIComponent(q)}`)
   return j[0] ? { lat: +j[0].lat, lng: +j[0].lon, label: j[0].display_name } : null
+}
+
+/** Up to five matches for a typed place, leaning towards the Klang Valley (a lean, not a wall: the page drops what falls outside). */
+export async function searchOsm(q: string): Promise<Place[]> {
+  const j = await nominatim(`https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=my&viewbox=101.2,3.7,102,2.6&q=${encodeURIComponent(q)}`)
+  return j.map((x: { lat: string; lon: string; display_name: string }) => ({ lat: +x.lat, lng: +x.lon, label: x.display_name, from: 'osm' as const }))
 }
 
 /** "Suburb, City" from OSM address parts, e.g. "Bangsar, Kuala Lumpur". Null if OSM has no name for the spot. */
@@ -20,7 +36,7 @@ export function areaName(a: Record<string, string> | undefined) {
   return [local, city].filter((x, i, l) => x && l.indexOf(x) === i).join(', ') || null
 }
 export async function reverseArea(lat: number, lng: number) {
-  const j = await getJson(`https://nominatim.openstreetmap.org/reverse?format=json&zoom=16&addressdetails=1&lat=${lat}&lon=${lng}`)
+  const j = await nominatim(`https://nominatim.openstreetmap.org/reverse?format=json&zoom=16&addressdetails=1&lat=${lat}&lon=${lng}`)
   return areaName(j.address)
 }
 

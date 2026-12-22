@@ -57,3 +57,16 @@ export async function reachRanges({ key, from, minutes, leave = '18:00', fetchIm
     return { minutes: m, ring: b.map((p) => [p.latitude, p.longitude]) }
   }))
 }
+
+const SEARCH = 'https://api.tomtom.com/search/2/search/'
+
+/** TomTom's best matches for a typed place name, leaning towards Kuala Lumpur: the backup for when OpenStreetMap finds nothing. Kept nowhere. */
+export async function searchPlaces({ key, q, fetchImpl = fetch }) {
+  const p = new URLSearchParams({ key, countrySet: 'MY', limit: '5', lat: '3.12', lon: '101.66', radius: '60000' })
+  const r = await fetchImpl(`${SEARCH}${encodeURIComponent(q)}.json?${p}`, { signal: AbortSignal.timeout(10_000) })
+  if (!r.ok) throw Object.assign(new Error('TomTom answered ' + r.status), { status: r.status }) // never include the URL: it holds the key
+  return ((await r.json()).results ?? []).flatMap((x) => {
+    const { lat, lon } = x.position ?? {}, label = [x.poi?.name, x.address?.freeformAddress].filter(Boolean).join(', ')
+    return Number.isFinite(lat) && Number.isFinite(lon) && label ? [{ lat, lng: lon, label }] : []
+  })
+}

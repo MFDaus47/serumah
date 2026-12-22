@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createApp, gate } from './index.mjs'
-import { nextTypicalDay, paced, peakTimes, reachRanges } from './traffic.mjs'
+import { nextTypicalDay, paced, peakTimes, reachRanges, searchPlaces } from './traffic.mjs'
 import { fromCsv, parseCsv, toCsv } from './csv.mjs'
 import { TABLES } from './db.mjs'
 
@@ -237,5 +237,32 @@ describe('staying under TomTom\'s requests-per-second limit', () => {
     const r = await fetch(`http://127.0.0.1:${a.address().port}/api/reach`, { method: 'POST', body: JSON.stringify({ from: { lat: 3.1, lng: 101.6 }, minutes: [15] }) })
     const j = await r.json(); a.close(); rmSync(dir, { recursive: true, force: true })
     expect(r.status).toBe(503); expect(j.code).toBe('busy'); expect(j.error).toMatch(/too many/i)
+  })
+})
+
+describe('place search (TomTom)', () => {
+  const found = (...xs) => new Response(JSON.stringify({ results: xs }))
+  const hit = (lat, lon, name, free) => ({ position: { lat, lon }, poi: name ? { name } : undefined, address: { freeformAddress: free } })
+  it('asks for five matches near Kuala Lumpur, in Malaysia, and names each one; a match with no position is skipped', async () => {
+    const urls = [], fetchImpl = async (u) => { urls.push(new URL(u)); return found(hit(3.17, 101.65, 'Mont Kiara Aman', 'Jalan Kiara, 50480 Kuala Lumpur'), hit(3.1, 101.6, null, 'Jalan Foo, Petaling Jaya'), { address: { freeformAddress: 'no position' } }) }
+    const r = await searchPlaces({ key: 'k', q: 'Mont Kiara Aman', fetchImpl })
+    expect(r).toEqual([{ lat: 3.17, lng: 101.65, label: 'Mont Kiara Aman, Jalan Kiara, 50480 Kuala Lumpur' }, { lat: 3.1, lng: 101.6, label: 'Jalan Foo, Petaling Jaya' }])
+    expect(urls[0].pathname).toBe('/search/2/search/Mont%20Kiara%20Aman.json')
+    expect(urls[0].searchParams.get('countrySet')).toBe('MY'); expect(urls[0].searchParams.get('limit')).toBe('5'); expect(urls[0].searchParams.get('lat')).toBe('3.12')
+  })
+  it('stays off without a key, refuses a missing or huge search, never leaks the key, keeps nothing on disk and limits one visitor', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rf-search-'))
+    const mk = (extra) => { const a = createApp({ dataDir: dir, tomtomGapMs: 0, ...extra }); return new Promise((r) => a.listen(0, '127.0.0.1', () => r(a))) }
+    const post = (a, b = { q: 'Mont Kiara Aman' }) => fetch(`http://127.0.0.1:${a.address().port}/api/search`, { method: 'POST', body: JSON.stringify(b) })
+    const off = await mk({}); expect((await (await post(off)).json()).off).toBe(true); off.close()
+    const on = await mk({ tomtomKey: 'SECRET-KEY', trafficFetch: async () => found(hit(3.17, 101.65, 'Mont Kiara Aman', 'Kuala Lumpur')) })
+    const r1 = await post(on); expect(r1.status).toBe(200); expect((await r1.json()).results).toHaveLength(1)
+    for (const b of [{}, { q: '' }, { q: 7 }, { q: 'x'.repeat(200) }]) expect((await post(on, b)).status).toBe(400)
+    let last; for (let i = 0; i < 32; i++) last = await post(on)
+    expect(last.status).toBe(503); expect((await last.json()).code).toBe('busy') // 503, not 429: the app reads 429 as a wrong access code
+    on.close(); expect(readdirSync(dir)).toEqual([])
+    const bad = await mk({ tomtomKey: 'SECRET-KEY', trafficFetch: async () => new Response('{}', { status: 403 }) })
+    const rb = await post(bad); const txt = await rb.text(); expect(txt).not.toContain('SECRET-KEY'); expect(JSON.parse(txt).code).toBe('refused'); bad.close()
+    rmSync(dir, { recursive: true, force: true })
   })
 })

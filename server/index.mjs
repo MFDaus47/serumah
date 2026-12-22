@@ -6,7 +6,8 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { TABLES, csvOf, readDb, readRev, writeDb } from './db.mjs'
 import { checkListingUrl, limiter, memo, previewListing } from './preview.mjs'
-import { paced, peakTimes, reachRanges } from './traffic.mjs'
+import { streetPhotoFile, streetPhotos } from './streetphotos.mjs'
+import { paced, peakTimes, reachRanges, searchPlaces } from './traffic.mjs'
 import { renderShare } from './share.mjs'
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain' }
@@ -52,7 +53,7 @@ export function gate(max) {
   }
 }
 
-export function createApp({ dataDir, accessCode = '', distDir, trustProxy = false, heavyAtOnce = 2, preview = previewListing, previewContact = '', tilesDir = join(dataDir, 'tiles'), tileUserAgent = 'tile-cache-proxy/1.0', fetchTile = fetch, tileCapBytes = 100 * 1048576, tomtomKey = '', trafficTimes = {}, trafficFetch = fetch, tomtomGapMs = 300 }) {
+export function createApp({ dataDir, accessCode = '', distDir, trustProxy = false, heavyAtOnce = 2, preview = previewListing, previewContact = '', tilesDir = join(dataDir, 'tiles'), tileUserAgent = 'tile-cache-proxy/1.0', fetchTile = fetch, tileCapBytes = 100 * 1048576, tomtomKey = '', trafficTimes = {}, trafficFetch = fetch, tomtomGapMs = 300, mapillaryToken = '', mapillaryFetch = fetch }) {
   const tomtomFetch = paced(trafficFetch, tomtomGapMs) // one pace for every TomTom call, so rush-hour and drive-range requests share the per-second limit
   const fails = new Map() // ip -> { n, until }
   const misses = new Map() // ip -> { n, until }: how many tiles one visitor made us fetch from OpenStreetMap this hour
@@ -132,6 +133,9 @@ export function createApp({ dataDir, accessCode = '', distDir, trustProxy = fals
     if (url.pathname === '/api/preview' && req.method === 'POST') return previewRoute(req, res)
     if (url.pathname === '/api/traffic' && req.method === 'POST') return trafficRoute(req, res)
     if (url.pathname === '/api/reach' && req.method === 'POST') return reachRoute(req, res)
+    if (url.pathname === '/api/search' && req.method === 'POST') return searchRoute(req, res)
+    if (url.pathname === '/api/streetphotos' && req.method === 'POST') return streetPhotosRoute(req, res)
+    if (url.pathname === '/api/streetphoto' && req.method === 'POST') return streetPhotoRoute(req, res)
     if (url.pathname === '/api/share') return shareApi(req, res)
     return heavy(() => data(req, res, url))
   }
@@ -160,6 +164,38 @@ export function createApp({ dataDir, accessCode = '', distDir, trustProxy = fals
     if (!Array.isArray(mins) || !mins.length || mins.length > 6 || !mins.every((m) => Number.isInteger(m) && m >= 5 && m <= 90)) return json(res, 400, { error: 'Send from and minutes' })
     try { json(res, 200, { ranges: await reachRanges({ key: tomtomKey, from: p, minutes: mins, leave: trafficTimes.leave, fetchImpl: tomtomFetch }) }) }
     catch (e) { tomtomFailed(res, e) }
+  }
+
+  // A typed place name -> up to five TomTom matches (the backup for OpenStreetMap's search). Kept nowhere, like the times above.
+  // One visitor gets a few dozen in ten minutes: far more than typing needs, far less than a script would want. 503 for "not now", as above.
+  const searchLimit = limiter(30, 10 * 60_000)
+  async function searchRoute(req, res) {
+    if (!tomtomKey) return json(res, 200, { off: true })
+    let q; try { q = JSON.parse(await readBody(req, 2048)).q } catch { /* answered below */ }
+    if (typeof q !== 'string' || !q.trim() || q.length > 120) return json(res, 400, { error: 'Send q: the place to look for' })
+    if (searchLimit(ipOf(req))) return json(res, 503, { error: 'Too many searches just now. Try again in a few minutes.', code: 'busy' })
+    try { json(res, 200, { results: await searchPlaces({ key: tomtomKey, q: q.trim(), fetchImpl: tomtomFetch }) }) }
+    catch (e) { tomtomFailed(res, e) }
+  }
+
+  // Street-level photos around a listing (Mapillary), and one such photo as an image to save with the listing. The token stays here and
+  // nothing is kept here. A few dozen searches and a few dozen pictures in ten minutes per visitor is plenty for choosing photos. 503 for "not now", as above.
+  const streetLimit = limiter(30, 10 * 60_000), pictureLimit = limiter(60, 10 * 60_000)
+  const mapillaryFailed = (res, e) => json(res, 503, e.status === 401 || e.status === 403 ? { error: 'Mapillary refused the token. Check MAPILLARY_TOKEN in .env.', code: 'refused' } : { error: 'Mapillary did not answer. Try again in a moment.', code: 'busy' })
+  const jsonBody = async (req) => { try { return JSON.parse(await readBody(req, 2048)) ?? {} } catch { return {} } }
+  async function streetPhotosRoute(req, res) {
+    if (!mapillaryToken) return json(res, 200, { off: true })
+    const { lat, lng } = await jsonBody(req)
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return json(res, 400, { error: 'Send lat and lng' })
+    if (streetLimit(ipOf(req))) return json(res, 503, { error: 'Too many photo searches just now. Try again in a few minutes.', code: 'busy' })
+    try { json(res, 200, { results: await streetPhotos({ token: mapillaryToken, lat, lng, fetchImpl: mapillaryFetch }) }) } catch (e) { mapillaryFailed(res, e) }
+  }
+  async function streetPhotoRoute(req, res) {
+    if (!mapillaryToken) return json(res, 200, { off: true })
+    const { id } = await jsonBody(req)
+    if (typeof id !== 'string' || !/^\d{1,20}$/.test(id)) return json(res, 400, { error: 'Send id: the photo to fetch' })
+    if (pictureLimit(ipOf(req))) return json(res, 503, { error: 'Too many photos just now. Try again in a few minutes.', code: 'busy' })
+    try { const f = await streetPhotoFile({ token: mapillaryToken, id, fetchImpl: mapillaryFetch }); res.writeHead(200, { 'Content-Type': f.type, 'Content-Length': f.bytes.length, 'Cache-Control': 'no-store' }); res.end(f.bytes) } catch (e) { mapillaryFailed(res, e) }
   }
 
   async function previewRoute(req, res) {
@@ -258,7 +294,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try { process.loadEnvFile('.env') } catch { /* no .env file: use real environment variables */ }
   const e = process.env, root = fileURLToPath(new URL('..', import.meta.url))
   if (e.NODE_ENV === 'production' && (e.ACCESS_CODE ?? '').length < 6) { console.error('Set ACCESS_CODE (6+ characters) in .env before running in production.'); process.exit(1) }
-  const app = createApp({ dataDir: resolve(root, e.DATA_DIR ?? 'data'), accessCode: e.ACCESS_CODE ?? '', distDir: join(root, 'dist'), trustProxy: e.TRUST_PROXY === '1', previewContact: e.PREVIEW_CONTACT ?? '', tileUserAgent: e.TILE_USER_AGENT || undefined, tomtomKey: e.TOMTOM_KEY ?? '', trafficTimes: { arrive: hhmm(e.TRAFFIC_ARRIVE, '08:00'), leave: hhmm(e.TRAFFIC_LEAVE, '18:00') }, tileCapBytes: (+(e.TILE_CACHE_MB ?? 100) || 100) * 1048576 })
+  const app = createApp({ dataDir: resolve(root, e.DATA_DIR ?? 'data'), accessCode: e.ACCESS_CODE ?? '', distDir: join(root, 'dist'), trustProxy: e.TRUST_PROXY === '1', previewContact: e.PREVIEW_CONTACT ?? '', tileUserAgent: e.TILE_USER_AGENT || undefined, tomtomKey: e.TOMTOM_KEY ?? '', mapillaryToken: e.MAPILLARY_TOKEN ?? '', trafficTimes: { arrive: hhmm(e.TRAFFIC_ARRIVE, '08:00'), leave: hhmm(e.TRAFFIC_LEAVE, '18:00') }, tileCapBytes: (+(e.TILE_CACHE_MB ?? 100) || 100) * 1048576 })
   if (!e.TILE_USER_AGENT) console.warn('Tip: set TILE_USER_AGENT in .env to your site name and a contact (OpenStreetMap asks apps to identify themselves).')
 
   const port = +(e.PORT ?? 3000)
