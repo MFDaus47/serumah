@@ -1,10 +1,19 @@
 export type TenantStatus = 'Confirmed' | 'Likely' | 'Conditional' | 'Unlikely' | 'Not Participating'
 export const TENANT_STATUSES: TenantStatus[] = ['Confirmed', 'Likely', 'Conditional', 'Unlikely', 'Not Participating']
-export interface Tenant { id: string; name: string; status: TenantStatus; workplaceId: string; notes: string }
+/** How somebody gets to work: driving, or by train and bus. */
+export type Way = 'car' | 'train'
+export interface Tenant {
+  id: string; name: string; status: TenantStatus; workplaceId: string; notes: string
+  way?: Way // undefined = car
+  maxMin?: number // the longest trip they accept; undefined = the usual limit for how they travel (lib/trips.ts)
+  maxKm?: number // the farthest they accept to drive each way, however quick; undefined = the usual limit
+}
 
 export interface Workplace {
   id: string; name: string; company: string; address: string
-  lat?: number; lng?: number; geo?: 'auto' | 'manual'; description: string; hours: string; active: boolean; color: string
+  lat?: number; lng?: number; geo?: 'auto' | 'manual'; description: string; active: boolean; color: string
+  hours: string // free text from before there were two times; still read when they are not set (lib/hours.ts)
+  arrive?: string; leave?: string // "HH:MM"
 }
 
 export type PropStatus = 'Considering' | 'Shortlisted' | 'Contacted' | 'Viewed' | 'Rejected' | 'Selected'

@@ -22,9 +22,10 @@ export function paced(fetchImpl, gapMs = 300) {
   const turn = async () => { const at = Math.max(Date.now(), next); next = at + gapMs; if (at > Date.now()) await wait(at - Date.now()) }
   return async (url, init) => {
     await turn()
-    const r = await fetchImpl(url, init)
-    if (r.status !== 429) return r
-    await wait(Math.min(2, Number(r.headers.get('retry-after')) || 1) * 1000)
+    // one more try after "too many at once" or a hiccup, but not once the caller has run out of time
+    const r = await fetchImpl(url, init).catch((e) => { if (init?.signal?.aborted) throw e; return null })
+    if (r && r.status !== 429 && r.status < 500) return r
+    if (r?.status === 429) await wait(Math.min(2, Number(r.headers.get('retry-after')) || 1) * 1000)
     await turn()
     return fetchImpl(url, init)
   }

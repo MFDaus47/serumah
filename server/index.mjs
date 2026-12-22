@@ -149,10 +149,11 @@ export function createApp({ dataDir, accessCode = '', distDir, trustProxy = fals
     let b; try { b = JSON.parse(await readBody(req, 2048)) } catch { return json(res, 400, { error: 'Send from and to' }) }
     const ok = (p) => p && Number.isFinite(p.lat) && Number.isFinite(p.lng) && Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180
     if (!ok(b.from) || !ok(b.to)) return json(res, 400, { error: 'Send from and to' })
-    const trip = [b.from.lat, b.from.lng, b.to.lat, b.to.lng].map((n) => n.toFixed(5)).concat(trafficTimes.arrive, trafficTimes.leave).join()
+    const at = { arrive: hhmm(b.arrive, trafficTimes.arrive), leave: hhmm(b.leave, trafficTimes.leave) } // this workplace's own hours, when it has them
+    const trip = [b.from.lat, b.from.lng, b.to.lat, b.to.lng].map((n) => n.toFixed(5)).concat(at.arrive, at.leave).join()
     const kept = rush.get(trip)
     if (kept) return json(res, 200, { ...kept, cached: true })
-    try { const r = await peakTimes({ key: tomtomKey, from: b.from, to: b.to, fetchImpl: tomtomFetch, ...trafficTimes }); rush.set(trip, r); json(res, 200, r) }
+    try { const r = await peakTimes({ key: tomtomKey, from: b.from, to: b.to, fetchImpl: tomtomFetch, ...at }); rush.set(trip, r); json(res, 200, r) }
     catch (e) { tomtomFailed(res, e) }
   }
   const tomtomFailed = (res, e) => json(res, 503, e.status === 401 || e.status === 403 ? { error: 'TomTom refused the key. Check TOMTOM_KEY in .env.', code: 'refused' }
@@ -166,7 +167,7 @@ export function createApp({ dataDir, accessCode = '', distDir, trustProxy = fals
     const p = b.from, mins = b.minutes
     if (!p || !Number.isFinite(p.lat) || !Number.isFinite(p.lng) || Math.abs(p.lat) > 90 || Math.abs(p.lng) > 180) return json(res, 400, { error: 'Send from and minutes' })
     if (!Array.isArray(mins) || !mins.length || mins.length > 6 || !mins.every((m) => Number.isInteger(m) && m >= 5 && m <= 90)) return json(res, 400, { error: 'Send from and minutes' })
-    try { json(res, 200, { ranges: await reachRanges({ key: tomtomKey, from: p, minutes: mins, leave: trafficTimes.leave, fetchImpl: tomtomFetch }) }) }
+    try { json(res, 200, { ranges: await reachRanges({ key: tomtomKey, from: p, minutes: mins, leave: hhmm(b.leave, trafficTimes.leave), fetchImpl: tomtomFetch }) }) }
     catch (e) { tomtomFailed(res, e) }
   }
 

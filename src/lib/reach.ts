@@ -1,18 +1,19 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, NoServer, TrafficOff } from './api'
 import { sig } from './auto'
-import type { Range } from './carareas'
+import { setHours } from './hours'
+import type { Range } from './areas'
 import type { Workplace } from '../types'
 
 /** Drive-time outlines asked for, in minutes. Four per workplace: that is four TomTom requests, once per visit. */
 export const BUDGETS = [15, 30, 45, 60]
 
-// Kept in memory only: TomTom's terms forbid storing its results. A moved workplace has a new key, so it is asked again.
+// Kept in memory only: TomTom's terms forbid storing its results. A moved workplace, or one with new hours, has a new key, so it is asked again.
 const cache = new Map<string, Range[]>(), pending = new Map<string, Promise<Range[]>>()
-const keyOf = (w: Workplace) => `${w.id}|${sig(w.lat, w.lng)}`
+const keyOf = (w: Workplace) => `${w.id}|${sig(w.lat, w.lng)}|${setHours(w).leave ?? ''}`
 const ask = (w: Workplace) => {
   const k = keyOf(w)
-  if (!pending.has(k)) pending.set(k, api.reach({ lat: w.lat!, lng: w.lng! }, BUDGETS).then((r) => { cache.set(k, r); return r }).finally(() => pending.delete(k)))
+  if (!pending.has(k)) pending.set(k, api.reach({ lat: w.lat!, lng: w.lng! }, BUDGETS, setHours(w).leave).then((r) => { cache.set(k, r); return r }).finally(() => pending.delete(k)))
   return pending.get(k)!
 }
 

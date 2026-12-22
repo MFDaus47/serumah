@@ -12,7 +12,7 @@ function Gauge({ used, allowance, per }: { used: number; allowance: number; per:
   useEffect(() => { const id = requestAnimationFrame(() => setR(Math.min(1, ratio))); return () => cancelAnimationFrame(id) }, [ratio])
   const col = ratio <= 0.7 ? '#34c759' : ratio <= 1 ? '#f59e0b' : '#ef4444'
   return (
-    <div className="relative grid h-48 w-48 shrink-0 place-items-center">
+    <div className="relative grid h-48 w-48 shrink-0 place-items-center max-sm:mx-auto">
       <svg viewBox="0 0 160 160" className="absolute inset-0 -rotate-90">
         <circle cx="80" cy="80" r="70" fill="none" stroke="#0000000d" strokeWidth="12" />
         <circle cx="80" cy="80" r="70" fill="none" stroke={col} strokeWidth="12" strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C * (1 - r)} style={{ transition: 'stroke-dashoffset 1.1s cubic-bezier(.2,.8,.2,1), stroke .4s' }} />
@@ -78,7 +78,7 @@ export default function Budget() {
           <Field label="Internet (RM a month)"><Num value={s.internet} onChange={(v) => setS({ internet: v ?? 0 })} /></Field>
           <Field label="Split by (blank = who counts)"><Num value={s.headcount ?? undefined} onChange={(v) => setS({ headcount: v ? Math.max(1, Math.floor(v)) : null })} /></Field>
           <Field label="Minutes to change trains" className="col-span-2 sm:col-span-1"><Num value={s.changeMin} onChange={(v) => setS({ changeMin: v ?? 0 })} /></Field>
-          <p className="col-span-2 self-end text-xs text-ink/50 sm:col-span-2 lg:col-span-5">{months > 0 ? 'Changing trains is used for train times on the Map and Listings; the timetable does not include walking between platforms.' : <b className="text-red-600">The end date is before the start date.</b>}</p>
+          <p className="col-span-2 self-end text-xs text-ink/50 sm:col-span-2 lg:col-span-5">{months > 0 ? 'The minutes to change trains or buses are added to every trip that has a change; the timetable leaves out walking between platforms.' : <b className="text-red-600">The end date is before the start date.</b>}</p>
         </div>
       </details>
 

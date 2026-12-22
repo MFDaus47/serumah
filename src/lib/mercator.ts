@@ -29,13 +29,16 @@ export interface MapView {
 
 /**
  * The tiles and the position maths for a map `box.w` by `box.h` points that shows every point with `pad` points to spare,
- * at the closest zoom that fits. `ppp` = 0.6 points per tile pixel is about 120 dots an inch, fine for print and not many tiles.
+ * as large as it goes. Tiles come in zoom steps of two, so the picture itself is scaled in between: 0.45 to 0.9 points per tile pixel (160 to
+ * 80 dots an inch), where street names are neither tiny nor blurred.
  */
-export function mercatorView(points: readonly (readonly [number, number])[], box: { w: number; h: number }, pad: number, ppp = 0.6): MapView {
+export function mercatorView(points: readonly (readonly [number, number])[], box: { w: number; h: number }, pad: number): MapView {
   const lats = points.map((p) => p[0]), lngs = points.map((p) => p[1])
   const [minLat, maxLat, minLng, maxLng] = points.length ? [Math.min(...lats), Math.max(...lats), Math.min(...lngs), Math.max(...lngs)] : [3.1, 3.1, 101.7, 101.7]
+  const most = (z: number) => Math.min((box.w - 2 * pad - 1) / (worldX(maxLng, z) - worldX(minLng, z)), (box.h - 2 * pad - 1) / (worldY(minLat, z) - worldY(maxLat, z))) // the points per pixel at which everything just fits
   let z = MAX_ZOOM
-  while (z > MIN_ZOOM && ((worldX(maxLng, z) - worldX(minLng, z)) * ppp + 2 * pad + 1 > box.w || (worldY(minLat, z) - worldY(maxLat, z)) * ppp + 2 * pad + 1 > box.h)) z--
+  while (z > MIN_ZOOM && most(z) < 0.45) z--
+  const ppp = Math.min(most(z), z === MAX_ZOOM ? 0.6 : 0.9)
   const size: [number, number] = [box.w / ppp, box.h / ppp]
   const x0 = Math.round((worldX(minLng, z) + worldX(maxLng, z)) / 2 - size[0] / 2), y0 = Math.round((worldY(minLat, z) + worldY(maxLat, z)) / 2 - size[1] / 2) // whole pixels, so tiles meet without seams
   const last = 2 ** z - 1, tiles: Tile[] = []

@@ -33,6 +33,15 @@ export function around(snap: Snapshot, lat: number, lng: number, radius = 500): 
   return out
 }
 
+export const NEED_M = 600 // straight line: about a 10 minute walk by street
+/** What each kind is called when it is missing. */
+export const NEED_WORD: Record<Cat, string> = { food: 'food', grocery: 'groceries', gym: 'gym', laundry: 'laundry', mosque: 'surau' }
+/** How many of the daily needs have a place within a short walk. */
+export function needsOf(a: Record<Cat, Around>): { have: number; of: number; missing: Cat[] } {
+  const missing = CATS.map(([c]) => c).filter((c) => a[c].nearest == null || a[c].nearest! > NEED_M)
+  return { have: CATS.length - missing.length, of: CATS.length, missing }
+}
+
 let loaded: Snapshot | undefined, loading: Promise<void> | undefined
 /** The snapshot once it has loaded (undefined until then). Re-renders when it arrives. */
 export function useSnapshot(): Snapshot | undefined {

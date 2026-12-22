@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { costOf, depositsOf, haversine, liveWorkplaces, monthsBetween, nearestStations, safeUrl, shareOf, trainRoute } from './calc'
+import { costOf, depositsOf, haversine, liveWorkplaces, monthsBetween, nearestStations, safeUrl, shareOf } from './calc'
 import { areaName, parseCoords } from './geo'
-import { queries } from './auto'
+import { queries } from './places'
 import { defaultSettings } from './seed'
 import type { Property, Station, Tenant } from '../types'
 
@@ -56,16 +56,9 @@ describe('geo', () => {
 })
 
 const S = (id: string, lat: number, lines: string[]) => ({ id, name: id.toUpperCase(), kind: 'LRT', lat, lng: 101.6, lines }) as Station
-describe('train routes', () => {
-  // A and B on line X; B and C on line Y; D on line Z only; E on line W, linked to Y at C2
+describe('nearest stations', () => {
   const st = [S('a', 3.10, ['X']), S('b', 3.20, ['X', 'Y']), S('c', 3.30, ['Y']), S('d', 3.50, ['Z'])]
   const at = (lat: number) => ({ lat, lng: 101.6 })
-  it('finds a direct line', () => { const r = trainRoute(at(3.10), at(3.20), st)!; expect(r.transfers).toBe(0); expect(r.legs.map((l) => l.line)).toEqual(['X']) })
-  it('finds a route with one change, at the station both lines share', () => {
-    const r = trainRoute(at(3.10), at(3.30), st)!
-    expect(r.transfers).toBe(1); expect(r.legs.map((l) => [l.line, l.to.id])).toEqual([['X', 'b'], ['Y', 'c']])
-  })
-  it('says null when no lines connect, undefined with no stations', () => { expect(trainRoute(at(3.10), at(3.50), [st[0], st[3]])).toBeNull(); expect(trainRoute(at(3.1), at(3.2), [])).toBeUndefined() })
   it('picks the nearest stations without repeats', () => expect(nearestStations(at(3.10), [...st, { ...st[0], id: 'a2' }], 3).map((x) => x.s.name)).toEqual(['A', 'B', 'C']))
 })
 

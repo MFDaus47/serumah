@@ -49,8 +49,51 @@ h2 { @apply text-lg font-bold; }
 .track button:hover::before { background: #3c5ac866; }
 .track button[data-done]::before { background: var(--color-signal); }
 .track button[aria-checked="true"] { color: var(--color-ink); font-weight: 700; }
-.trip { display: grid; grid-template-columns: minmax(0, 8.5rem) minmax(0, 1fr) 3.5rem; align-items: center; gap: 8px; font-size: 12px; color: #14204ab3; }
-.trip b { text-align: right; font-weight: 600; color: var(--color-ink); font-variant-numeric: tabular-nums; }
+/* Trips (src/Trips.tsx): one line each, who | bar | minutes | km. The rows share their columns, so the numbers line up. */
+.trips { display: grid; grid-template-columns: minmax(0, 9.5rem) minmax(2.5rem, 1fr) auto auto; gap: 8px; font-size: 13px; line-height: 1.25; color: #14204ab3; }
+.trip { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
+.trip-who { display: flex; min-width: 0; align-items: center; gap: 6px; color: var(--color-ink); }
+.trip-who .dot { flex: none; border-radius: 3px; }
+.trip-who svg { color: #14204a80; }
+.trip-who small { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; color: #14204a8c; }
+.trip > b { text-align: right; font-weight: 650; color: var(--color-ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.trip > b[data-empty] { font-weight: 500; color: #14204a99; }
+.trip > small { text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* the narrow list beside the map on a tablet */
+.mx[data-layout="split"] .trips { grid-template-columns: minmax(0, 9.5rem) minmax(1.4rem, 1fr) auto auto; gap: 8px 6px; }
+.mx[data-layout="split"] .seg button { padding-inline: .5rem; font-size: 12px; }
+.trips.dense { grid-template-columns: minmax(0, 7rem) minmax(2rem, 1fr) auto auto; gap: 5px 8px; margin-top: .65rem; font-size: 12px; }
+.trips.dense .trip > small { font-size: 11.5px; }
+
+/* One choice out of a few, side by side: own way / all drive / all train, and how a housemate travels */
+.seg { display: inline-flex; max-width: 100%; border-radius: 9999px; background: #14204a12; padding: 3px; }
+.seg button { cursor: pointer; border-radius: 9999px; padding: 4px 12px; font-size: 13px; font-weight: 500; color: #14204ab3; white-space: nowrap; transition: background .15s, color .15s; }
+.seg button:hover { color: var(--color-ink); }
+.seg button[aria-checked="true"] { background: #fff; font-weight: 650; color: var(--color-ink); box-shadow: 0 1px 3px #1a245933; }
+.goes { display: flex; flex-basis: 100%; flex-wrap: wrap; align-items: center; gap: .5rem .9rem; border-top: 1px solid #14204a0d; padding-top: .75rem; }
+
+/* The answer to "is this a good home for all of us?": in a listing's details, and large right after saving */
+.verdict, .answer { --fit: #14204a85; border-radius: 16px; background: color-mix(in srgb, var(--fit) 9%, #fff); padding: .7rem .9rem; font-size: .875rem; color: #14204acc; }
+.verdict b, .answer strong { display: block; font-family: var(--font-display); font-weight: 750; letter-spacing: -.01em; color: var(--fit); }
+.verdict b { font-size: 1.05rem; line-height: 1.3; }
+.verdict ul { display: grid; gap: 1px; }
+.answer { margin: 1rem 0; padding: 1rem 1.1rem; }
+.answer strong { font-size: 1.6rem; line-height: 1.15; letter-spacing: -.02em; }
+.answer span { display: block; margin-top: .3rem; }
+.fit[data-tone="good"], .verdict[data-tone="good"], .answer[data-tone="good"] { --fit: #167a52; }
+.fit[data-tone="ok"], .verdict[data-tone="ok"], .answer[data-tone="ok"] { --fit: #a8700a; }
+.fit[data-tone="bad"], .verdict[data-tone="bad"], .answer[data-tone="bad"] { --fit: #cf3338; }
+
+/* "Beaten by": another saved home is better all round */
+.beaten { display: flex; align-items: center; justify-content: space-between; gap: .75rem; border-radius: 14px; background: #eef1ff; padding: .5rem .5rem .5rem .85rem; font-size: .8125rem; line-height: 1.35; color: #14204acc; }
+.beaten b { font-weight: 650; color: var(--color-ink); }
+.beaten button { flex: none; cursor: pointer; border-radius: 9999px; padding: .3rem .7rem; font-weight: 600; color: var(--color-signal); }
+.beaten button:hover { background: #3c5ac81a; }
+/* Look for homes around a spot */
+.find { display: grid; gap: .5rem; border-radius: 16px; background: linear-gradient(135deg, #eef1ff, #e8f6ff); padding: .7rem .85rem; font-size: .875rem; }
+.find .chip { background: #fff; color: var(--color-signal); font-weight: 600; box-shadow: 0 0 0 1px #3c5ac826; }
+.find .chip:hover { box-shadow: 0 0 0 1px #3c5ac880; }
+
 .cmp th, .cmp td { padding: .55rem .75rem; text-align: left; font-size: .875rem; vertical-align: top; border-top: 1px solid #14204a0d; }
 .cmp thead th { border-top: 0; font-weight: 700; min-width: 9rem; }
 .cmp tbody th { position: sticky; left: 0; z-index: 1; background: #fff; font-weight: 500; color: #14204a99; min-width: 9rem; }
@@ -71,6 +114,8 @@ details.card[open] > summary::after { transform: rotate(-135deg); top: 10px; }
 .fold[open] summary::after { transform: rotate(225deg); }
 .fold summary:focus-visible { outline: 2px solid var(--color-signal); outline-offset: 2px; }
 .fold summary > span { color: #14204a99; }
+.fold > :not(summary) { margin-inline: .85rem; }
+.fold > :last-child { margin-bottom: .8rem; }
 .start { border-radius: 20px; background: linear-gradient(135deg, #eef1ff, #e8f6ff); padding: 12px 14px; box-shadow: 0 0 0 1px #3c5ac81f; }
 .start ol { margin-top: 6px; display: grid; gap: 2px; }
 .start li { display: flex; align-items: center; gap: 10px; font-size: .875rem; min-height: 32px; }
@@ -163,6 +208,9 @@ details.card[open] > summary::after { transform: rotate(-135deg); top: 10px; }
   .menu button { @apply py-3; }
   .star { display: inline-grid; min-width: 44px; min-height: 44px; place-items: center; }
   .check { min-height: 44px; }
+  .seg button { min-height: 38px; font-size: 14px; }
+  .beaten button { min-height: 40px; }
+  .other summary { min-height: 44px; }
   input[type="checkbox"] { width: 20px; height: 20px; }
   .tap { min-height: 36px; min-width: 44px; }
   .leaflet-touch .leaflet-bar a { width: 44px; height: 44px; line-height: 44px; font-size: 22px; }
@@ -231,6 +279,8 @@ body:has(.mx[data-layout="phone"]) .toasts { top: calc(var(--hdr) + 64px + env(s
 .found-pin { width: 22px; height: 22px; border-radius: 9999px; background: #4148bc; border: 4px solid #fff; box-shadow: 0 0 0 2px #4148bc, 0 3px 10px #0007; cursor: grab; }
 .best-pin { display: grid; width: 28px; height: 28px; place-items: center; border-radius: 9999px; background: #0f7a55; color: #fff; font: 800 13px/1 system-ui, sans-serif; border: 2.5px solid #fff; box-shadow: 0 2px 6px #0006; cursor: pointer; }
 .best-card ul { margin-left: 0; }
+.best-card .find { padding: .55rem .7rem; gap: .4rem; }
+.best-card .find .chip { padding-inline: .6rem; }
 .map-fab { position: absolute; right: max(12px, env(safe-area-inset-right)); bottom: calc(var(--cover, 0px) + 28px); z-index: 1050; display: grid; width: 44px; height: 44px; place-items: center;
   border-radius: 9999px; background: #fff; color: var(--color-signal); cursor: pointer; box-shadow: 0 0 0 1px #0000000d, 0 6px 18px -6px #1a245973; transition: bottom .38s cubic-bezier(.2, .9, .25, 1), transform .15s; }
 .map-fab:active { transform: scale(.92); }
@@ -333,6 +383,17 @@ body:has(.mx[data-layout="phone"]) .toasts { top: calc(var(--hdr) + 64px + env(s
 .step.ride b.node { visibility: hidden; }
 .step.walk::before { background: repeating-linear-gradient(to bottom, #94a3b8 0 4px, transparent 4px 8px); width: 3px; left: 7.5px; }
 
+.ltag { display: inline-block; border-radius: 4px; padding: 1px 5px; font-size: 10px; font-weight: 800; line-height: 1.4; color: #fff; }
+/* one person's (or one car's) trip inside a workplace card, and the other way to travel folded under it */
+.goer { margin-top: .6rem; border-top: 1px solid #14204a12; padding-top: .6rem; }
+.other { margin-top: .6rem; border-top: 1px solid #14204a12; font-size: 13px; color: #14204ab3; }
+.other summary { display: flex; min-height: 36px; cursor: pointer; align-items: center; gap: 6px; list-style: none; }
+.other summary::-webkit-details-marker { display: none; }
+.other summary::after { content: ""; margin-left: auto; margin-right: 4px; width: 7px; height: 7px; border: solid #14204a80; border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .15s; }
+.other[open] summary::after { transform: rotate(225deg); }
+.other summary b { color: var(--color-ink); }
+.other summary:focus-visible { outline: 2px solid var(--color-signal); outline-offset: 2px; border-radius: 6px; }
+
 /* ---------- bars & misc ---------- */
 .bar { height: 6px; border-radius: 9999px; background: #0000000d; overflow: hidden; }
 .bar i { display: block; height: 100%; border-radius: 9999px; transform-origin: left; animation: grow .8s cubic-bezier(.2, .8, .2, 1) backwards; }
@@ -379,15 +440,6 @@ body:has(.mx[data-layout="phone"]) .toasts { top: calc(var(--hdr) + 64px + env(s
 /* Listings on phones: the short row (src/pages/Properties.tsx CompactRow) */
 .crow { display: block; -webkit-tap-highlight-color: transparent; transition: background .15s; }
 .crow:active { background: #14204a0a; }
-.trips-sm { display: grid; gap: 3px 14px; margin-top: .55rem; }
-.trips-sm[data-many] { grid-template-columns: repeat(2, minmax(0, 1fr)); } /* four or more workplaces: two columns keep the row short */
-.trip-sm { display: grid; grid-template-columns: 5.4rem minmax(0, 1fr) 1.7rem; align-items: center; gap: 6px; font-size: 11px; line-height: 1.2; color: #14204ab3; }
-.trips-sm[data-many] .trip-sm { grid-template-columns: 3.6rem minmax(0, 1fr) 1.7rem; gap: 5px; }
-.trip-sm .bar { height: 5px; }
-.trip-sm b { text-align: right; font-weight: 600; color: var(--color-ink); font-variant-numeric: tabular-nums; }
 .fit { --fit: #14204a85; display: flex; align-items: center; gap: .5rem; min-width: 0; margin-top: .6rem; font-size: 12px; color: #14204a99; }
 .fit > b { flex: none; display: inline-flex; align-items: center; gap: 5px; border-radius: 9999px; padding: 2px 9px 2px 7px; font-size: 11.5px; font-weight: 650; color: var(--fit); background: color-mix(in srgb, var(--fit) 13%, transparent); }
 .fit > b::before { content: ""; width: 6px; height: 6px; border-radius: 9999px; background: var(--fit); }
-.fit[data-tone="good"] { --fit: #167a52; }
-.fit[data-tone="ok"] { --fit: #a8700a; }
-.fit[data-tone="bad"] { --fit: #cf3338; }

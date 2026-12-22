@@ -8,11 +8,17 @@ import { useApp } from '../store'
 import { sig as spotSig, useAuto } from '../lib/auto'
 import { api, NoServer, TrafficOff } from '../lib/api'
 import { shortLabel, type Place } from '../lib/places'
-import { Count, FitLine, Switch, Tags } from '../ui'
-import { bestFirst, fitsOf } from '../lib/fit'
+import { FitLine, Switch, Tags } from '../ui'
+import { BARS_NOTE, BeatenLine, TripRows, WayToggle } from '../Trips'
+import { bestFirst, longestOf } from '../lib/fit'
+import { useHomes, usePick } from '../lib/homes'
+import { setHours } from '../lib/hours'
+import { mapTarget, useOpen } from '../lib/open'
+import { endsOf, stepsOf, transitTo, useNet, type Transit } from '../lib/transit'
+import { feels, goersOf } from '../lib/trips'
 import { alongMap } from '../lib/along'
-import { ckey, costOf, driveTone, haversine, headcount, liveWorkplaces, metres, mins, nearestStations, rm0, trainRoute, type TrainRoute } from '../lib/calc'
-import { KINDS, LINE_KIND, TAG, route } from '../lib/geo'
+import { ckey, haversine, liveWorkplaces, metres, nearestStations, rm0 } from '../lib/calc'
+import { KINDS, TAG, route } from '../lib/geo'
 import { routeFrame } from '../lib/frame'
 import { neighbour } from '../lib/swipe'
 import { HOUSE_PATH, PIN_BOX, listingClusterHtml, listingPinHtml, paintPin, pinView } from '../lib/pins'
@@ -21,24 +27,19 @@ import { visibleCentreShift, type Snap, type SnapHeights } from '../lib/sheet'
 import { prefersReducedMotion, useLayout } from '../lib/useLayout'
 import { BottomSheet } from '../map/BottomSheet'
 import { CardStrip } from '../map/CardStrip'
-import { timedTrip, type TimedTrip } from '../lib/timetable'
-import { around, CATS, useSnapshot } from '../lib/neighbourhood'
-import { downloadReport } from '../lib/report'
-import { getRush, putRush, range, typicalMin, useRush, type Rush } from '../lib/rush'
+import { Details, FoundCard, type Leg } from '../map/Details'
+import { getRush, offHours, putRush, useRush } from '../lib/rush'
 import { FilterChips } from '../map/FilterChips'
 import { StartList } from '../map/StartList'
-import { STAGE, TRACK, rejectedLast, stage } from '../lib/progress'
-import { facts, streetViewUrl } from '../lib/glance'
-import { Gallery, Thumb } from '../map/Photos'
-import { linksOf, siteName } from '../lib/links'
+import { STAGE, rejectedLast, stage } from '../lib/progress'
+import { Thumb } from '../map/Photos'
 import { photosOf } from '../lib/streetphotos'
-import { BestCard, BestKey, type BestWay } from '../map/BestAreas'
+import { BestCard, BestKey } from '../map/BestAreas'
 import { SearchBox } from '../map/SearchBox'
-import { planCar } from '../lib/carareas'
 import { useCarRanges } from '../lib/reach'
 import { NEAR_M, planAreas, type Spot } from '../lib/areas'
 import { heatUrl } from '../map/heat'
-import type { AppState, Commute, Property, PropStatus, Station, Workplace } from '../types'
+import type { Commute, Property, PropStatus, Station, Workplace } from '../types'
 
 // Icons are created once and never swapped, so their drop-in animation plays only when a pin first appears.
 const icons = new Map<string, L.DivIcon>()
@@ -72,7 +73,6 @@ function Drawn({ positions, color, weight, opacity = 0.9 }: { positions: [number
   }, [])
   return <Polyline ref={ref} positions={positions} pathOptions={{ color, weight, opacity, lineCap: 'round' }} />
 }
-type Leg = { line: [number, number][]; m: number; s: number }
 
 function Picker({ on }: { on: (lat: number, lng: number) => void }) { useMapEvents({ click: (e) => on(e.latlng.lat, e.latlng.lng) }); return null }
 type Cover = { top: number; bottom: number }
@@ -108,9 +108,13 @@ function View({ points, focus, route, coverRef, autoRef, onUserMove, onZoom }: {
   }, [focus?.[0], focus?.[1]]) // eslint-disable-line react-hooks/exhaustive-deps
   // Leaflet only listens to window resizes; the split view can change the map's width without one.
   useEffect(() => { const ro = new ResizeObserver(() => map.invalidateSize()); ro.observe(map.getContainer()); return () => ro.disconnect() }, [map])
+  useEffect(() => { // a hand on the map: whatever moves next is a person's doing, unless the app then moves it itself
+    const el = map.getContainer(), hand = () => { autoRef.current = false }, on = ['pointerdown', 'wheel', 'keydown']
+    on.forEach((e) => el.addEventListener(e, hand, true)); return () => on.forEach((e) => el.removeEventListener(e, hand, true))
+  }, [map, autoRef])
   useMapEvents({
-    dragstart: () => { autoRef.current = false },
-    moveend: () => { if (autoRef.current) autoRef.current = false; else onUserMove() },
+    autopanstart: () => { autoRef.current = true },
+    moveend: () => { if (!autoRef.current) onUserMove() },
     zoomend: () => onZoom(map.getZoom()),
   })
   return null
@@ -130,11 +134,10 @@ function PropMarker({ p, selected, hot, drag, onClick, onHover, onDrag }: { p: P
   )
 }
 
-const SORTS = { best: 'Best fit', walk: 'Along the map', near: 'Closest to workplaces', cheap: 'Cheapest per person', longest: 'Shortest longest drive', fair: 'Fairest drives' } as const
+const SORTS = { best: 'Best fit', walk: 'Along the map', near: 'Closest to workplaces', cheap: 'Cheapest per person', longest: 'Nobody too far', fair: 'Most even trips' } as const
 type Sort = keyof typeof SORTS
 /** Said under the sort menu where the order needs explaining. */
-const HINT: Partial<Record<Sort, string>> = { best: 'Starred first, then best fit, then lowest price.', walk: 'Each one is the closest to the one before, so swiping walks across the map.' }
-const gmaps = (a: [number, number], b: [number, number], mode: 'transit' | 'driving' | 'walking') => `https://www.google.com/maps/dir/?api=1&origin=${a[0]},${a[1]}&destination=${b[0]},${b[1]}&travelmode=${mode}`
+const HINT: Partial<Record<Sort, string>> = { best: 'Starred first, then best fit, then lowest price.', walk: 'Each one is the closest to the one before, so swiping walks across the map.', longest: 'By the longest trip anybody has, distance included.', fair: 'The smallest difference between the easiest and the longest trip.' }
 
 export default function MapPage() {
   const { st, set, toast, sync } = useApp()
@@ -162,34 +165,31 @@ export default function MapPage() {
   const [stripEl, stripH] = useHeight<HTMLDivElement>()
   // map tools (phone and tablet)
   const map = useRef<L.Map | null>(null)
-  const autoRef = useRef(false) // true while the app itself is moving the map, so only a person's pan offers "Search this area"
+  const autoRef = useRef(true) // true while the app itself is moving the map, so only a person's pan offers "Search this area"
   const [moved, setMoved] = useState(false)
   const [zoom, setZoom] = useState(12)
   const [me, setMe] = useState<{ lat: number; lng: number; acc: number } | null>(null)
   const [locating, setLocating] = useState(false)
-  const { lost } = useAuto()
-  const rv = useRush() // changes when a typical rush-hour time arrives
+  const { lost } = useAuto(), opener = useOpen()
+  const net = useNet(), [way, setWay] = usePick(), homes = useHomes(way)
+  useRush() // redraw when a typical rush-hour time arrives
   const introEl = useRef<HTMLDivElement>(null)
   useEffect(() => { const t = setTimeout(() => introEl.current?.classList.remove('intro'), 2400); return () => clearTimeout(t) }, []) // pins animate in once; see .intro in index.css
-  const n = headcount(st.tenants, st.settings)
 
   const live = liveWorkplaces(st.workplaces, st.tenants, st.settings)
   const wps = live.filter((w) => w.lat != null)
+  const goers = useMemo(() => goersOf(st, way), [st.tenants, st.workplaces, st.settings, way]) // eslint-disable-line react-hooks/exhaustive-deps
+  const drivers = new Set(goers.filter((g) => g.way === 'car').map((g) => g.w.id)), riders = new Set(goers.filter((g) => g.way === 'train').map((g) => g.w.id))
   const info = useMemo(() => st.properties.map((p) => {
-    const here = p.lat != null
-    const wd = wps.map((w) => ({ w, km: here ? haversine([p.lat!, p.lng!], [w.lat!, w.lng!]) / 1000 : undefined, drive: st.commutes[ckey(p.id, w.id, 'driving')], rush: getRush(ckey(p.id, w.id, 'driving'), st.commutes[ckey(p.id, w.id, 'driving')]?.sig) }))
-    const drives = wd.flatMap((x) => (x.drive ? [typicalMin(x.drive, x.rush)] : []))
-    return { p, here, near: nearestStations(p, st.stations, 3), wd, total: wd.reduce((a, x) => a + (x.km ?? 0), 0), per: costOf(p, st.settings, n).perTenant,
-      peak: wd.some((x) => x.rush), longest: drives.length ? Math.max(...drives) : undefined, gap: drives.length > 1 ? Math.max(...drives) - Math.min(...drives) : undefined }
-  }), [st.properties, st.workplaces, st.tenants, st.commutes, st.stations, st.settings, n, rv]) // eslint-disable-line react-hooks/exhaustive-deps
+    const here = p.lat != null, home = homes.get(p.id)!, len = home.trips.flatMap((t) => (t.min == null ? [] : [feels(t.min, t.km)]))
+    return { p, here, home, per: home.per, fit: home.fit, near: nearestStations(p, st.stations, 3), total: here ? wps.reduce((a, w) => a + haversine([p.lat!, p.lng!], [w.lat!, w.lng!]), 0) : 0, longest: longestOf(home.trips), gap: len.length > 1 ? Math.max(...len) - Math.min(...len) : undefined }
+  }), [st.properties, st.workplaces, st.stations, homes]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const shown = info.filter((r) => matches(r.p, f))
-  // by car, as the cards on this page show it; "cheapest" and "shortest" are judged among the listings shown
-  const fits = fitsOf(shown.map((r) => ({ id: r.p.id, per: r.per, rejected: r.p.status === 'Rejected', mins: r.here ? r.wd.map((x) => x.drive && typicalMin(x.drive, x.rush)) : [] })), st.settings.allowance, 'car')
   const groups = ((): (readonly [string, typeof info])[] => { // not memoised: `shown` is a new array every render anyway
     const by = (g: (r: (typeof info)[0]) => number | undefined) => (x: (typeof info)[0], y: (typeof info)[0]) => (g(x) ?? 1e9) - (g(y) ?? 1e9)
     const out = (rs: typeof info) => rejectedLast(rs, (r) => r.p.status === 'Rejected') // rejected places sink to the end of their list
-    if (sort === 'best') return [['', bestFirst(shown, (r) => ({ starred: r.p.favourite, rejected: r.p.status === 'Rejected', tone: fits.get(r.p.id)!.tone, per: r.per }))] as const]
+    if (sort === 'best') return [['', bestFirst(shown, (r) => ({ starred: r.p.favourite, rejected: r.p.status === 'Rejected', tone: r.fit.tone, over: r.fit.over, per: r.per }))] as const]
     if (sort === 'walk') return [['', alongMap(shown, (r) => ({ at: r.here ? ([r.p.lat!, r.p.lng!] as [number, number]) : undefined, rejected: r.p.status === 'Rejected' }))] as const]
     if (sort !== 'near') return [['', out([...shown].sort(by(sort === 'cheap' ? (r) => r.per : sort === 'longest' ? (r) => r.longest : (r) => r.gap)))] as const]
     const m = new Map<string, typeof info>()
@@ -210,17 +210,30 @@ export default function MapPage() {
   const step = (dir: -1 | 1) => { const id = neighbour(ids, sel, dir); if (id) { setSlide({ id, dir }); setSel(id) } }
   const pos = cur?.here && ids.includes(sel) ? { n: ids.indexOf(sel) + 1, of: ids.length } : undefined
   // worked out only while the layer is on: about a tenth of a second, but no reason to do it every time the map is shown
-  const [bestWay, setBestWay] = useState<BestWay>('train')
-  const car = useCarRanges(wps, best && bestWay === 'car') // asks TomTom only while Car is chosen
-  const plan = useMemo(() => !best ? null : bestWay === 'car' ? planCar({ workplaces: st.workplaces, tenants: st.tenants, settings: st.settings }, car.ranges)
-    : planAreas({ stations: st.stations, workplaces: st.workplaces, tenants: st.tenants, settings: st.settings }), [best, bestWay, car.ranges, st.stations, st.workplaces, st.tenants, st.settings])
-  const bestKey = plan && <BestKey plan={plan} way={bestWay} setWay={(w) => { setBestWay(w); setTap(null) }} car={car} />
+  const driven = wps.filter((w) => drivers.has(w.id)), car = useCarRanges(driven, best && driven.length > 0) // asks TomTom only while the layer is on and somebody drives
+  const waiting = best && driven.length > 0 && (car.loading || !!car.err) // half an answer would colour the wrong places
+  const plan = useMemo(() => (best ? planAreas(st, { way, net, ranges: car.ranges, grid: !waiting }) : null), [best, way, net, waiting, car.ranges, st.workplaces, st.tenants, st.settings]) // eslint-disable-line react-hooks/exhaustive-deps
+  const bestKey = plan && <BestKey plan={plan} pick={way} setPick={phone ? (w) => { setWay(w); setTap(null) } : undefined} car={driven.length ? car : null} />
   const heat = useMemo(() => (plan ? heatUrl(plan) : null), [plan])
   const spot = tap?.spot ?? null
-  const spotStations = useMemo(() => [...new Map((spot?.reach ?? []).flatMap((r) => [r.via.station, r.via.exit]).filter((x): x is Station => !!x).map((x) => [x.id, x])).values()], [spot])
+  // The train and bus trips drawn on the map: from the open listing, the spot looked up, or the spot tapped on Best areas.
+  const rides = useMemo((): { t: Transit; w: Workplace }[] => {
+    if (spot) return spot.reach.flatMap((r) => (r.transit ? [{ t: r.transit, w: r.w }] : []))
+    return focus ? wps.filter((w) => riders.has(w.id)).flatMap((w) => { const t = transitTo(net, { ...w, lat: w.lat!, lng: w.lng! }, st.settings.changeMin)(...focus.at); return t ? [{ t, w }] : [] }) : []
+  }, [spot, focus?.at[0], focus?.at[1], goers, net, st.settings.changeMin]) // eslint-disable-line react-hooks/exhaustive-deps
+  const legs = rides.flatMap(({ t, w }) => stepsOf(t, w.name).flatMap((s) => (s.kind === 'ride' ? [s] : [])))
+  const ends = rides.flatMap(({ t }) => endsOf(t)), sids = new Set(ends.map((e) => e.sid))
+  const spotStations = st.stations.filter((s) => sids.has(s.id)), busStops = [...new Map(ends.filter((e) => !spotStations.some((s) => s.id === e.sid)).map((e) => [`${e.lat},${e.lng}`, e])).values()]
   const tapPos = useMemo(() => tap && ([tap.lat, tap.lng] as [number, number]), [tap]) // a new array each render would reopen the popup
   const popRef = useRef<L.Popup>(null)
-  useEffect(() => { const t = setTimeout(() => popRef.current?.update(), 0); return () => clearTimeout(t) }, [tap]) // the card renders after the popup opens, so pan again to fit it
+  const shownBest = useRef(false)
+  useEffect(() => { // turned on: go to the best spots once, close enough to tell them apart
+    if (!best) { shownBest.current = false; return }
+    if (shownBest.current || !map.current || !plan?.spots.length) return
+    shownBest.current = true; autoRef.current = true
+    const { top, bottom } = coverRef.current
+    map.current.fitBounds(L.latLngBounds(plan.spots.slice(0, 5).map((s) => [s.lat, s.lng])), { paddingTopLeft: [50, top + 50], paddingBottomRight: [50, bottom + 50], maxZoom: 13 })
+  }, [best, plan])
   const look = (lat: number, lng: number, rank?: number, s?: Spot) => { if (!plan) return; setTap({ lat, lng, spot: s ?? plan.at(lat, lng), rank }); setSelRaw(''); setFound(null); if (phone) setSnap('peek') } // on a phone, get the sheet out of the way
   // set on the element directly: React owns this div's className, and the one-off 'intro' class is removed by hand (see above)
   useEffect(() => { introEl.current?.classList.toggle('has-sel', !!cur?.here) }, [cur?.here])
@@ -240,14 +253,19 @@ export default function MapPage() {
 
   // Street routes for the selected listing only (public OSRM servers, fetched one at a time).
   const sig = focus ? `${focus.id}|${focus.at}|${wps.map((w) => `${w.id}:${w.lat},${w.lng}`)}` : ''
+  type Walk = { k: string; from: [number, number]; to: [number, number]; color: string }
+  const walks: Walk[] = !focus ? [] : rides.length
+    ? [...new Map(rides.flatMap(({ t, w }): Walk[] => { const [a, b] = endsOf(t); return a ? [...(t.first?.mode === 'walk' ? [{ k: `t${a.lat},${a.lng}`, from: focus.at, to: [a.lat, a.lng] as [number, number], color: '#475569' }] : []), { k: `b${w.id}${b.lat},${b.lng}`, from: [b.lat, b.lng], to: [w.lat!, w.lng!], color: '#475569' }] : [] }).map((x) => [x.k, x])).values()]
+    : focus.near.map(({ s }) => ({ k: 's' + s.id, from: focus.at, to: [s.lat, s.lng], color: KINDS[s.kind] }))
+  const jobSig = sig && `${sig}|${way}|${[...drivers]}|${walks.map((x) => x.k)}`
   useEffect(() => {
     if (!focus) return
     let dead = false
     ;(async () => {
       const a = focus.at
-      const jobs = [...wps.map((w) => ({ k: `${sig}|w${w.id}`, b: [w.lat!, w.lng!] as [number, number], m: 'car' as const })), ...focus.near.map(({ s }) => ({ k: `${sig}|s${s.id}`, b: [s.lat, s.lng] as [number, number], m: 'foot' as const }))]
-      const trains = wps.flatMap((w) => { const o = trainRoute({ lat: focus.at[0], lng: focus.at[1] }, w, st.stations); return o ? [{ k: `${sig}|b${w.id}`, b: [o.b.lat, o.b.lng] as [number, number], from: [w.lat!, w.lng!] as [number, number], m: 'foot' as const }] : [] })
-      for (const j of [...jobs, ...trains] as { k: string; b: [number, number]; from?: [number, number]; m: 'car' | 'foot' }[]) {
+      // drives first, for the people who drive; a looked-up spot needs them all, since nothing is saved for it. Then the walks: to the stops people use, or the nearest stations
+      const jobs = [...wps.filter((w) => drivers.has(w.id) || focus.id === 'found').map((w) => ({ k: `${sig}|w${w.id}`, b: [w.lat!, w.lng!] as [number, number], m: 'car' as const })), ...walks.map((x) => ({ k: `${sig}|${x.k}`, b: x.to, from: x.from, m: 'foot' as const }))]
+      for (const j of jobs as { k: string; b: [number, number]; from?: [number, number]; m: 'car' | 'foot' }[]) {
         if (dead || cache.current[j.k]) continue
         try { const x = await route(j.from ?? a, j.b, j.m, true); cache.current[j.k] = { line: x.line!, m: x.meters, s: x.seconds } } catch { cache.current[j.k] = 'fail' }
         if (!dead) setLines({ ...cache.current })
@@ -255,7 +273,7 @@ export default function MapPage() {
       }
     })()
     return () => { dead = true }
-  }, [sig]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [jobSig]) // eslint-disable-line react-hooks/exhaustive-deps
   const leg = (k: string) => { const l = lines[`${sig}|${k}`]; return typeof l === 'object' ? l : undefined }
   const line = (k: string) => leg(k)?.line
   // Typical rush-hour times for a looked-up area, asked like a saved listing's (see lib/rush.ts). It waits
@@ -268,13 +286,14 @@ export default function MapPage() {
       for (const w of wps) {
         const k = ckey('found', w.id, 'driving'), sg = spotSig(found.lat, found.lng, w.lat, w.lng)
         if (dead) return
-        if (getRush(k, sg)) continue
-        try { putRush(k, sg, await api.traffic({ lat: found.lat, lng: found.lng }, { lat: w.lat!, lng: w.lng! })) }
+        const had = getRush(k, sg)
+        if (had && !offHours(had, w)) continue
+        try { putRush(k, sg, await api.traffic({ lat: found.lat, lng: found.lng }, { lat: w.lat!, lng: w.lng! }, setHours(w))) }
         catch (e) { if (e instanceof NoServer || e instanceof TrafficOff) return } // no key, or TomTom out of reach: the card keeps the empty-road time
       }
     })().catch(() => {}) // a failed time is just a missing time
     return () => { dead = true }
-  }, [found?.lat, found?.lng, wps.map((w) => `${w.id}${w.lat}${w.lng}`).join()]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [found?.lat, found?.lng, wps.map((w) => `${w.id}${w.lat}${w.lng}${Object.values(setHours(w))}`).join()]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Phone: when the sheet grows or shrinks, frame the selected listing again in the part of the map that is still visible.
   useEffect(() => {
@@ -283,6 +302,12 @@ export default function MapPage() {
     autoRef.current = true
     frame(m, focus.at, wps.map((w): [number, number] => [w.lat!, w.lng!]), coverRef.current)
   }, [snap]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // "See on map" from another page, or from the answer after saving: open that listing here, then forget it.
+  useEffect(() => {
+    const go = () => { const id = mapTarget(location.hash); if (!id) return; history.replaceState(null, '', '#Map'); setSel(id); if (phone) setSnap('half') }
+    go(); window.addEventListener('hashchange', go); return () => window.removeEventListener('hashchange', go)
+  }, [phone])
 
   // Clicking a pin or a card brings its card into view in the list (the details open over it on a computer, under it on a tablet).
   // Only a click does this: moving the mouse over a pin must never scroll the list.
@@ -295,6 +320,7 @@ export default function MapPage() {
   const place = (lat: number, lng: number) => { const [k, id] = pick.split(':'); place2(k as 'p' | 'w', id, lat, lng); setPick('') }
   const startPick = (what: string) => { setPick(what); if (phone) setSnap('peek'); else window.scrollTo({ top: 0, behavior: 'smooth' }) }
   const select = (id: string) => setSel(id)
+  const spotName = (lat: number, lng: number) => { const s = nearestStations({ lat, lng }, st.stations, 1)[0]; return s ? `Spot near ${s.s.name}` : 'This spot' }
   const pickFound = (p: Place) => { setFound(p); setSelRaw(''); setTap(null); if (phone) setSnap('half') } // on a phone, open the sheet so the card shows
   const propMarker = (p: Property) => <PropMarker key={p.id} p={p} drag={!phone} selected={sel === p.id} hot={hot === p.id} onClick={() => setSel(p.id)} onHover={(on) => hover(on ? p.id : '')} onDrag={(lat, lng) => place2('p', p.id, lat, lng)} />
   const star = (id: string) => set((s) => ({ properties: s.properties.map((p) => (p.id === id ? { ...p, favourite: !p.favourite } : p)) }))
@@ -330,11 +356,17 @@ export default function MapPage() {
   // only ask for a spot when the automatic address search cannot do it (no address, an unconfirmed one, or not found)
   const missingW = live.filter((w) => w.lat == null && (!w.address || /confirm/i.test(w.address) || lost.includes(w.name)))
 
-  const details = cur?.here && <Details key={cur.p.id} p={cur.p} wps={wps} st={st} leg={leg} onClose={closeDetails} pane={desk} onStar={() => star(cur.p.id)} onStage={(to) => stageTo(cur.p, to)} onMove={phone ? () => startPick('p:' + cur.p.id) : undefined}
+  const details = cur?.here && <Details key={cur.p.id} p={cur.p} home={cur.home} onSelect={setSel} onEdit={() => opener.edit(cur.p)} wps={wps} st={st} leg={leg} onClose={closeDetails} pane={desk} onStar={() => star(cur.p.id)} onStage={(to) => stageTo(cur.p, to)} onMove={phone ? () => startPick('p:' + cur.p.id) : undefined}
     pager={(phone || desk) && pos ? { ...pos, step, dir: slide.id === cur.p.id ? slide.dir : 0 } : undefined} />
-  const foundCard = found && !cur?.here && <FoundCard place={found} wps={wps} st={st} leg={leg} onClose={() => setFound(null)} pane={desk} />
+  /** The street route the map fetched for a looked-up spot, as a drive with its rush-hour time. */
+  const foundDrive = (w: Workplace) => {
+    const l = leg('w' + w.id), sg = found ? spotSig(found.lat, found.lng, w.lat, w.lng) : ''
+    const d: Commute | undefined = l && { minutes: Math.round(l.s / 60), distKm: l.m / 1000, sig: sg, source: 'routing', updatedAt: '' }
+    return { d, rush: d && getRush(ckey('found', w.id, 'driving'), sg) }
+  }
+  const foundCard = found && !cur?.here && <FoundCard place={found} wps={wps} st={st} pick={way} driveTo={foundDrive} leg={leg} onClose={() => setFound(null)} pane={desk} />
   const over = details || foundCard // whatever is open over the list
-  const card = ({ p, near, wd, per }: (typeof info)[0], i: number) => { const fit = fits.get(p.id)!; return (
+  const card = ({ p, near, home, per, fit }: (typeof info)[0], i: number) => (
     <Fragment key={p.id}>
     <div ref={(el) => { cardEls.current[p.id] = el }} style={{ animationDelay: `${Math.min(i, 12) * 45}ms` }}
       onClick={() => { const on = sel !== p.id; setSel(on ? p.id : ''); if (on && phone) setSnap('half') }} onMouseEnter={() => hover(p.id)} onMouseLeave={() => hover('')}
@@ -342,7 +374,7 @@ export default function MapPage() {
       className={`rise group cursor-pointer rounded-2xl bg-white p-4 transition duration-200 ${sel === p.id ? 'scale-[1.015] shadow-lg ring-2 ring-signal' : hot === p.id ? '-translate-y-0.5 shadow-md ring-1 ring-signal/30' : 'shadow-sm'} ${p.status === 'Rejected' ? 'opacity-55' : ''}`}>
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 items-start gap-2.5">{layout !== 'split' && <Thumb key={photosOf(p)[0]} src={photosOf(p)[0]} />}<div className="min-w-0"><b className="block leading-tight">{p.demo &&<span className="mr-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800">DEMO</span>}{p.name}</b>
-          <span className="text-xs text-ink/50">{p.status !== 'Considering' && <>{STAGE[p.status]} · </>}{rm0(p.rent)}/mo{p.arrangement === 'room' ? ' · room' : ''}{p.bedrooms ? ` · ${p.bedrooms} bed` : ''}</span></div></div>
+          <span className="text-xs text-ink/55">{[p.status !== 'Considering' && STAGE[p.status], `${rm0(p.rent)} a month`, p.arrangement === 'room' ? 'private room' : p.bedrooms ? `${p.bedrooms} bed` : ''].filter(Boolean).join(', ')}</span></div></div>
         <div className="flex shrink-0 items-center gap-2">
           <div className="text-right leading-none"><div className="text-lg font-semibold tabular-nums">{rm0(per)}</div><div className="text-[10px] text-ink/45">per person</div></div>
           <button className={`star ${p.favourite ? 'on' : ''}`} aria-label={p.favourite ? 'Remove star' : 'Star this listing'} onClick={(e) => { e.stopPropagation(); star(p.id) }}>{p.favourite ? '★' : '☆'}</button>
@@ -351,21 +383,15 @@ export default function MapPage() {
       {p.lat == null ? (
         <div className="mt-2 text-sm text-ink/60">{p.address ? <span className="shimmer">Looking up this address…</span> : 'No address yet.'} <button className="underline" onClick={(e) => { e.stopPropagation(); startPick('p:' + p.id) }}>Set on map</button></div>
       ) : <>
-        <div className="mt-3 space-y-2 text-sm">
-          {wd.map(({ w, km, drive, rush }) => (
-            <div key={w.id}>
-              <div className="flex items-center gap-2"><i className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: w.color }} /><span className="min-w-0 flex-1 truncate">{w.name}</span>
-                <span className="shrink-0 tabular-nums">{drive ? <><b>{rush ? range(rush.free, rush.toWork) : <Count value={drive.minutes} />}</b> min · {drive.distKm?.toFixed(1)} km</> : <span className="text-ink/50">{km!.toFixed(1)} km straight</span>}</span></div>
-              <div className="bar mt-1"><i style={{ width: `${drive ? Math.min(100, (typicalMin(drive, rush) / 60) * 100) : 0}%`, background: driveTone(drive && typicalMin(drive, rush)) }} /></div>
-            </div>))}
-          {!wd.length && <div className="text-ink/60">No workplace locations yet.</div>}
-          {wd.some((x) => x.drive) && <div className="text-[10px] text-ink/40">{wd.some((x) => x.rush) ? `Empty road to typical traffic, arriving by ${wd.find((x) => x.rush)?.rush?.arrive} (a TomTom estimate).` : 'Drive times assume no traffic.'}</div>}
-          {wd.length > 0 && p.status !== 'Rejected' && <FitLine fit={fit} />}
+        <div className="mt-3">
+          {home.trips.length ? <TripRows trips={home.trips} /> : <div className="text-sm text-ink/60">No workplace locations yet.</div>}
+          {home.trips.length > 0 && p.status !== 'Rejected' && <FitLine fit={fit} />}
+          {p.status !== 'Rejected' && home.beaten && <div className="mt-2"><BeatenLine b={home.beaten} action="Show it" onOpen={() => setSel(home.beaten!.id)} /></div>}
         </div>
         <div className="mt-3 space-y-1.5 border-t border-ink/10 pt-2 text-sm">
           {near.map(({ s, d }) => { const w = st.walk[`${p.id}|${s.id}`]; return (
             <div key={s.id}><div className="flex items-center gap-2"><Tags s={s} /><span className="min-w-0 flex-1 truncate">{s.name}</span><span className="shrink-0 tabular-nums">{w ? `${metres(w.m)} walk` : `${metres(d)} straight`}</span></div>
-              {s.lines?.length ? <div className="ml-1 text-xs text-ink/45">{s.lines.join(' · ')}</div> : null}</div>) })}
+              </div>) })}
           {!near.length && <div className="text-ink/60">No stations found.</div>}
         </div>
         {p.geo === 'auto' && <div className="mt-2 text-xs text-amber-700">Location found from the address. Drag the pin if it's off.</div>}
@@ -373,11 +399,11 @@ export default function MapPage() {
     </div>
     {/* tablet split: the details open right under the selected card instead of covering half the (narrower) map */}
     {layout === 'split' && sel === p.id && details}
-    </Fragment>) }
+    </Fragment>)
 
   const legend = (
     <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-ink/70">
-      {Object.entries(KINDS).filter(([k]) => k !== 'Other').map(([k, c]) => <span key={k} className="flex items-center gap-1"><span className="rounded px-1 text-[9px] font-extrabold text-white" style={{ background: c }}>{TAG[k as keyof typeof TAG]}</span>{k}</span>)}<span>■ workplace</span><span className="flex items-center gap-1"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" className="fill-signal"><path d={HOUSE_PATH} /></svg>listing</span>
+      {Object.entries(KINDS).filter(([k]) => k !== 'Other').map(([k, c]) => <span key={k} className="flex items-center gap-1"><span className="rounded px-1 text-[9px] font-extrabold text-white" style={{ background: c }}>{TAG[k as keyof typeof TAG]}</span>{k}</span>)}<span>■ workplace</span><span className="flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-full border-[3px] border-[#0a7d5a] bg-white" />bus stop</span><span className="flex items-center gap-1"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" className="fill-signal"><path d={HOUSE_PATH} /></svg>listing</span>
       <span className="ml-auto">Stations: Wikidata snapshot, may miss new stations.</span>
     </div>)
   const stationSwitch = <Switch label="Show every station" checked={allStations} onChange={setAll} />
@@ -392,7 +418,8 @@ export default function MapPage() {
         <select className="inp min-w-0 !py-1.5" value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort">{Object.entries(SORTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
         <input className="inp !w-28 !py-1.5" type="number" inputMode="numeric" min={0} placeholder="Max rent" value={f.maxRent} onChange={(e) => filter({ maxRent: e.target.value })} aria-label="Maximum rent" />
       </div>
-      {HINT[sort] && <p className="px-1 text-xs text-ink/50">{HINT[sort]}</p>}
+      <WayToggle pick={way} setPick={(w) => { setWay(w); setTap(null) }} />
+      <p className="px-1 text-xs text-ink/55">{BARS_NOTE} {HINT[sort]}</p>
       <div className="flex flex-wrap items-center gap-2">
         <label className="chip chip-sel" data-on={f.minRooms > 0 || undefined}><span aria-hidden="true">{roomsLabel(f.minRooms)}</span>
           <select aria-label="Bedrooms" value={f.minRooms} onChange={(e) => filter({ minRooms: +e.target.value })}>{[0, 1, 2, 3, 4].map((r) => <option key={r} value={r}>{roomsLabel(r)}</option>)}</select></label>
@@ -407,7 +434,7 @@ export default function MapPage() {
         <b>{missingW.map((w) => w.name).join(', ')}</b> {missingW.length > 1 ? "don't" : "doesn't"} have a location yet.
         {missingW.map((w) => <div key={w.id} className="flex items-center justify-between gap-2"><span className="font-medium">{w.name}</span><button className="btn" onClick={() => startPick('w:' + w.id)}>Tap its spot on the map</button></div>)}
       </div>)}
-    {!info.length && <div className="rounded-2xl border border-dashed p-6 text-center text-sm text-ink/60">No listings yet. Add one under Listings.</div>}
+    {!info.length && <div className="rounded-2xl border border-dashed p-6 text-center text-sm text-ink/60">No listings yet.<div className="mt-3"><button className="btn btn-primary" onClick={opener.add}>+ Add a listing</button></div></div>}
     {!!info.length && !shown.length && <div className="rounded-2xl border border-dashed p-6 text-center text-sm text-ink/60">Nothing matches these filters.</div>}
     {groups.map(([area, rs]) => (<section key={area}>{area && <h3 className="mb-2 px-1 text-sm font-semibold text-ink/50">{area} <span className="font-normal text-ink/35">{rs.length}</span></h3>}<div className="space-y-2.5">{rs.map((x, i) => card(x, i))}</div></section>))}
     {!desk && <div className="space-y-2 pt-2">{bestSwitch}{stationSwitch}{legend}</div>}
@@ -439,15 +466,16 @@ export default function MapPage() {
               <TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a> contributors' keepBuffer={4} maxZoom={17} url={sync === 'local' ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' : '/tiles/{z}/{x}/{y}.png'} />
               <View points={points} focus={focus?.at} route={phone ? wps.map((w): [number, number] => [w.lat!, w.lng!]) : undefined} coverRef={coverRef} autoRef={autoRef} onUserMove={() => !desk && setMoved(true)} onZoom={setZoom} />
               {pick ? <Picker on={place} /> : plan && <Picker on={look} />}
-              {focus && focus.near.map(({ s }) => { const l = line('s' + s.id); return l ? <Drawn key={sig + 's' + s.id} positions={l} color={KINDS[s.kind]} weight={4} opacity={0.85} /> : <Polyline key={'f' + s.id} positions={[focus.at, [s.lat, s.lng]]} pathOptions={{ color: KINDS[s.kind], weight: 2, opacity: 0.4, dashArray: '3 6' }} /> })}
-              {focus && wps.map((w) => { const l = line('w' + w.id); return l ? <Drawn key={sig + 'w' + w.id} positions={l} color={w.color} weight={5} opacity={0.85} /> : <Polyline key={'f' + w.id} positions={[focus.at, [w.lat!, w.lng!]]} pathOptions={{ color: w.color, weight: 3, opacity: 0.4, dashArray: '6 8' }} /> })}
-              {focus && wps.map((w) => { const l = line('b' + w.id); return l ? <Drawn key={sig + 'b' + w.id} positions={l} color={w.color} weight={3} opacity={0.6} /> : null })}
+              {walks.map((x) => { const l = line(x.k); return l ? <Drawn key={sig + x.k} positions={l} color={x.color} weight={4} opacity={0.85} /> : <Polyline key={'f' + x.k} positions={[x.from, x.to]} pathOptions={{ color: x.color, weight: 2, opacity: 0.5, dashArray: '3 6' }} /> })}
+              {legs.map((s, i) => <Drawn key={`${s.line}${s.path[0]}${s.path[s.path.length - 1]}${i}`} positions={s.path} color={s.color} weight={s.mode === 'Bus' ? 4 : 6} opacity={0.9} />)}
+              {busStops.map((x) => <CircleMarker key={`${x.lat},${x.lng}`} center={[x.lat, x.lng]} radius={6} pathOptions={{ color: '#0a7d5a', weight: 3, fillColor: '#fff', fillOpacity: 1 }}><Tooltip>{x.name}</Tooltip></CircleMarker>)}
+              {focus && driven.map((w) => { const l = line('w' + w.id); return l ? <Drawn key={sig + 'w' + w.id} positions={l} color={w.color} weight={5} opacity={0.85} /> : <Polyline key={'f' + w.id} positions={[focus.at, [w.lat!, w.lng!]]} pathOptions={{ color: w.color, weight: 3, opacity: 0.4, dashArray: '6 8' }} /> })}
               {(allStations ? [] : uniq).map((s) => <Marker key={s.id + (spotStations.includes(s) ? '*' : '')} position={[s.lat, s.lng]} icon={stationIcon(s)} zIndexOffset={500}><Tooltip permanent={(!!focus && (close || focus.near.some((x) => x.s.id === s.id))) || spotStations.some((x) => x.id === s.id)} direction="right" offset={[s.kinds && s.kinds.length > 1 ? 40 : 22, 0]}>{s.name}</Tooltip><Popup><b>{s.name}</b><br />{(s.kinds ?? [s.kind]).join(' + ')}{s.lines?.length ? ' · ' + s.lines.join(', ') : ''}</Popup></Marker>)}
               {plan && heat && <ImageOverlay url={heat} bounds={[[plan.grid.south, plan.grid.west], [plan.grid.north, plan.grid.east]]} opacity={0.7} interactive={false} />}
-              {plan?.spots.slice(0, 5).map((s, i) => <Marker key={'best' + i} position={[s.lat, s.lng]} icon={bestIcon(i + 1)} title={`Best spot ${i + 1}`} zIndexOffset={900} eventHandlers={{ click: () => look(s.lat, s.lng, i + 1, s) }} />)}
-              {tap && tapPos && <Popup ref={popRef} position={tapPos} minWidth={240} maxWidth={300} autoPanPaddingTopLeft={phone ? [12, 120] : undefined} autoPanPaddingBottomRight={phone ? [12, cover.bottom + 12] : undefined}
+              {plan && <Pane name="best" style={{ zIndex: 640 }}>{plan.spots.slice(0, 5).map((s, i) => <Marker key={'best' + i} position={[s.lat, s.lng]} icon={bestIcon(i + 1)} title={`Best spot ${i + 1}`} alt={`Best spot ${i + 1}`} zIndexOffset={900} eventHandlers={{ click: () => look(s.lat, s.lng, i + 1, s) }} />)}</Pane>} {/* above the listings: a best spot right by a saved home must stay tappable */}
+              {tap && tapPos && <Popup ref={popRef} position={tapPos} minWidth={270} maxWidth={310} autoPanPaddingTopLeft={phone ? [12, 120] : undefined} autoPanPaddingBottomRight={phone ? [12, cover.bottom + 12] : undefined}
                 eventHandlers={{ remove: (e) => { const ll = (e.target as L.Popup).getLatLng(); setTap((t) => (t && ll && t.lat === ll.lat && t.lng === ll.lng ? null : t)) } }}>
-                <BestCard spot={tap.spot} rank={tap.rank} properties={st.properties} stations={st.stations} changeMin={st.settings.changeMin} way={bestWay} /></Popup>}
+                <BestCard onSize={() => popRef.current?.update()} spot={tap.spot} rank={tap.rank} properties={st.properties} stations={st.stations} onOpen={() => pickFound({ lat: tap.lat, lng: tap.lng, label: spotName(tap.lat, tap.lng), from: 'osm' })} /></Popup>}
               {spot && <><Circle center={[spot.lat, spot.lng]} radius={NEAR_M} interactive={false} pathOptions={{ color: '#4148bc', weight: 2, dashArray: '6 6', fillOpacity: 0.05 }} /><CircleMarker center={[spot.lat, spot.lng]} radius={5} interactive={false} pathOptions={{ color: '#fff', weight: 2, fillColor: '#4148bc', fillOpacity: 1 }} /></>}
               {allStations && spotStations.map((x) => <Marker key={'sp' + x.id} position={[x.lat, x.lng]} icon={stationIcon(x)} zIndexOffset={500}><Tooltip permanent direction="right" offset={[x.kinds && x.kinds.length > 1 ? 40 : 22, 0]}>{x.name}</Tooltip></Marker>)}
               {allStations && <MarkerClusterGroup chunkedLoading disableClusteringAtZoom={15}>{st.stations.map((s) => <Marker key={s.id} position={[s.lat, s.lng]} icon={stationIcon(s)}><Popup><b>{s.name}</b><br />{(s.kinds ?? [s.kind]).join(' + ')}</Popup></Marker>)}</MarkerClusterGroup>}
@@ -473,10 +501,10 @@ export default function MapPage() {
           </div>
           {/* desktop details live in the left column (see mx-list above), so nothing floats over the map */}
           {!desk && <div ref={topEl} className="mx-top">
-            <SearchBox className="w-[min(92vw,22rem)]" onPick={pickFound} />
+            <SearchBox className={phone ? 'ml-3 w-[calc(100%-4.6rem)] self-start' : 'w-[min(92vw,22rem)]'} onPick={pickFound} />
             {phone && <FilterChips f={f} set={filter} rents={info.map((r) => r.p.rent)} shown={shown.length} total={info.length}
               extra={<button type="button" className="chip" aria-pressed={best} onClick={() => setBest(!best)}>Best areas</button>} />}
-            {!tap && bestKey}
+            {!tap && !(phone && found) && bestKey}
             {pickNote}
             {areaBtn}
           </div>}
@@ -524,150 +552,4 @@ function useBottom<T extends HTMLElement>() {
     ro.current = new ResizeObserver(() => setH(el.offsetTop + el.offsetHeight)); ro.current.observe(el)
   }, [])
   return [ref, h] as const
-}
-
-/** What is near the listing, from an OpenStreetMap snapshot. Closed by default: it is useful, but location and travel come first. */
-function Around({ p }: { p: { lat?: number; lng?: number } }) {
-  const snap = useSnapshot(), { lat, lng } = p
-  const a = useMemo(() => (snap && lat != null && lng != null ? around(snap, lat, lng) : null), [snap, lat, lng]) // ~18,000 distances: only redo it when the pin moves
-  if (!snap || !a) return null
-  return (
-    <details className="group mt-3 rounded-2xl bg-black/[.04] p-3 text-sm">
-      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-medium [&::-webkit-details-marker]:hidden">
-        <span>Around here <span className="font-normal text-ink/55">· {a.food.count} food places{a.grocery.nearest != null && <>, grocery {metres(a.grocery.nearest)}</>}</span></span>
-        <span className="text-ink/40 transition-transform group-open:rotate-180" aria-hidden>⌄</span>
-      </summary>
-      <div className="mt-2 space-y-3">
-        {CATS.map(([k, label]) => (
-          <div key={k}>
-            <div className="flex items-baseline justify-between"><b>{label}</b><span className="text-xs text-ink/55">{a[k].count} within 500 m</span></div>
-            {a[k].list.length ? <ul className="mt-0.5 space-y-0.5">{a[k].list.map((x, i) => <li key={i} className="flex justify-between gap-3"><span className="min-w-0 truncate">{x.name}</span><span className="shrink-0 text-ink/55">{metres(x.m)}</span></li>)}</ul> : <div className="text-xs text-ink/50">None mapped nearby</div>}
-          </div>))}
-        <p className="text-[11px] leading-snug text-ink/50">The nearest few of each kind, by straight-line distance, not walking. Only places mapped in OpenStreetMap appear, so a short list can mean unmapped, especially gyms. Snapshot from {snap.fetched}.</p>
-      </div>
-    </details>)
-}
-
-/** The listing's details: photos, what it costs, how far it has got, then how to get to each workplace.
- *  Desktop: a pane in the left column, on top of the list, so the map is never covered. Phone and tablet: a card in the list. */
-function Details({ p, wps, st, leg, onClose, pane, onMove, pager, onStar, onStage }: { p: Property; wps: Workplace[]; st: AppState; leg: (k: string) => Leg | undefined; onClose: () => void; pane?: boolean; onMove?: () => void; pager?: { n: number; of: number; step: (d: -1 | 1) => void; dir: number }; onStar: () => void; onStage: (s: PropStatus) => void }) {
-  useRush() // redraw when a rush-hour time arrives
-  const { toast, sync } = useApp()
-  const report = () => { toast('Making the report…'); downloadReport(p, st, sync === 'local').then(() => toast('Report saved as a PDF.'), () => toast('Could not make the report.', { tone: 'warn' })) }
-  const links = linksOf(p), photos = photosOf(p)
-  const c = costOf(p, st.settings, headcount(st.tenants, st.settings)), chips = facts(p), done = TRACK.indexOf(p.status)
-  const pagerEl = pager && pager.of > 1 && <div className="flex items-center gap-0.5 text-xs text-ink/55" role="group" aria-label="Other listings">
-    <button className="btn !px-2.5 py-0.5" disabled={pager.n <= 1} onClick={() => pager.step(-1)} aria-label="Previous listing">‹</button>
-    <span className="tabular-nums" aria-live="polite">{pager.n} of {pager.of}</span>
-    <button className="btn !px-2.5 py-0.5" disabled={pager.n >= pager.of} onClick={() => pager.step(1)} aria-label="Next listing">›</button></div>
-  const tile = (big: string, small: string) => <div className="rounded-2xl bg-black/[.04] px-3 py-2"><div className="text-lg font-semibold leading-tight tabular-nums">{big}</div><div className="text-[11px] text-ink/55">{small}</div></div>
-  return (
-    <section aria-label={`Details for ${p.name || 'this listing'}`} style={{ '--dir': pager?.dir ?? 0 } as React.CSSProperties} onKeyDown={(e) => { if (pane && e.key === 'Escape') onClose() }}
-      className={pane ? 'rise absolute inset-0 z-10 overflow-y-auto overscroll-contain rounded-3xl bg-white shadow-sm ring-1 ring-black/5' : 'swap overflow-hidden rounded-3xl bg-white shadow-sm ring-1 ring-black/5'}>
-      {pane && <div className="sticky top-0 z-20 flex items-center gap-2 bg-white px-3 py-2"><button type="button" autoFocus className="btn py-0.5" onClick={onClose}>‹ All listings</button><span className="ml-auto">{pagerEl}</span></div>}
-      {photos.length > 0 && <Gallery photos={photos} name={p.name} credit={p.street && p.streetCredit} />}
-      <div className="p-4">
-        <div className="mb-3 flex items-start justify-between gap-2"><div className="min-w-0"><div className="font-semibold leading-tight">{p.name}</div><div className="text-xs text-ink/60">{p.area || p.address} · {rm0(p.rent)}/mo</div></div>
-          {!pane && <div className="flex shrink-0 items-center gap-1.5">{pagerEl}<button className="btn shrink-0 py-0.5" onClick={onClose} aria-label="Close details">✕</button></div>}</div>
-        <div className="mb-3 grid grid-cols-2 gap-2">{tile(rm0(c.perTenant), p.arrangement === 'room' ? 'a month, own room' : `each a month, ${rm0(c.household)} in all`)}{c.moveInPerTenant > 0 && tile(rm0(c.moveInPerTenant), c.moveInEstimated ? 'to move in, each (estimate)' : 'to move in, each')}</div>
-        {chips.length > 0 && <div className="mb-3 flex flex-wrap gap-1.5">{chips.map((x) => <span key={x} className="rounded-full bg-black/5 px-2.5 py-0.5 text-xs">{x}</span>)}</div>}
-        {!photos.length && <div className="mb-3 text-xs text-ink/55">No photos yet. <a className="text-signal underline" href="#Listings">Add some on the Listings page</a>.</div>}
-        {p.status === 'Rejected'
-          ? <div className="mb-3 flex items-center gap-2 text-sm text-ink/60">Rejected<button type="button" className="btn btn-quiet" onClick={() => onStage(p.contacted ? (p.viewed ? 'Viewed' : 'Contacted') : 'Considering')}>Bring back</button></div>
-          : <div className="track mb-3" role="radiogroup" aria-label={`How far ${p.name} has got`}>{TRACK.map((s, k) => <button key={s} type="button" role="radio" aria-checked={s === p.status} data-done={k <= done || undefined} onClick={() => onStage(s)}>{STAGE[s]}</button>)}</div>}
-        <div className="mb-3 flex flex-wrap gap-2">
-          <button type="button" className="btn py-0.5" aria-pressed={p.favourite} onClick={onStar}>{p.favourite ? '★ Starred' : '☆ Star'}</button>
-          {onMove && <button className="btn py-0.5" onClick={onMove}>Move pin</button>}<button className="btn py-0.5" onClick={report}>Report</button>{links.map((l) => <a key={l} className="btn py-0.5" href={l} target="_blank" rel="noreferrer">{links.length > 1 ? siteName(l) : 'Listing'} ↗</a>)}
-          <a className="btn py-0.5" href={streetViewUrl(p.lat!, p.lng!)} target="_blank" rel="noreferrer">Street View ↗</a>
-          {p.status !== 'Rejected' && <button type="button" className="btn btn-quiet ml-auto py-0.5" onClick={() => onStage('Rejected')}>Reject</button>}</div>
-        <div className="space-y-3">
-          {wps.map((w, wi) => { const k = ckey(p.id, w.id, 'driving'), d = st.commutes[k]
-            return <CommuteCard key={w.id} at={[p.lat!, p.lng!]} w={w} d={d} rush={getRush(k, d?.sig)} wk={st.commutes[ckey(p.id, w.id, 'walking')]} st={st} leg={leg} i={wi} /> })}
-          {!wps.length && <div className="text-sm text-ink/60">Add workplace locations to see routes.</div>}
-        </div>
-        <Around p={p} />
-        <details className="mt-3 text-[11px] text-ink/50"><summary className="cursor-pointer select-none py-1">About these numbers</summary><p className="mt-1">Places nearby are from an OpenStreetMap snapshot (© OpenStreetMap contributors, ODbL). Train times come from the published weekday timetable at about 07:30 (Prasarana, via data.gov.my, CC BY 4.0). They are not live, so delays are not included, and only LRT, MRT and Monorail have them: KTM and ERL show the route only. A change allows the minutes set on the Costs page. Drive times assume empty roads unless shown as a range to typical rush-hour traffic (a TomTom estimate, not live traffic). “Straight” means the walking route hasn't loaded.</p></details>
-      </div>
-    </section>)
-}
-
-/** How to get from one point to one workplace: the drive (a range once TomTom's rush-hour time is known), a short walk, and the train journey. */
-function CommuteCard({ at, w, d, rush, wk, st, leg, i }: { at: [number, number]; w: Workplace; d?: Commute; rush?: Rush; wk?: Commute; st: AppState; leg: (k: string) => Leg | undefined; i: number }) {
-  const walkTxt = (k: string, straight: number) => { const l = leg(k); return l ? `${metres(l.m)} walk` : `${metres(straight)} straight` }
-  const o = trainRoute({ lat: at[0], lng: at[1] }, w, st.stations), tt = o ? timedTrip(o.a.id, o.b.id, { changeMin: st.settings.changeMin }) : null
-  const who = st.tenants.filter((t) => t.workplaceId === w.id && st.settings.pool.includes(t.status)).map((t) => t.name).join(', ')
-  const from = at, to: [number, number] = [w.lat!, w.lng!]
-  return (
-    <div className="rise rounded-2xl bg-black/[.04] p-3 text-sm" style={{ animationDelay: `${i * 80}ms` }}>
-      <div className="mb-2 flex items-center gap-2 font-medium"><i className="h-2.5 w-2.5 rounded-sm" style={{ background: w.color }} />{w.name}{who && <span className="text-xs font-normal text-ink/50">{who}</span>}</div>
-      <div className="grid grid-cols-[4.5rem_1fr] gap-x-2 gap-y-1">
-        <span className="text-ink/55">Drive</span><span>{d ? rush ? <><b>{range(rush.free, rush.toWork)} min</b> arriving by {rush.arrive} · {d.distKm?.toFixed(1)} km <span className="text-xs text-ink/45">empty road to typical traffic</span></> : <><b>{mins(d.minutes)}</b> · {d.distKm?.toFixed(1)} km <span className="text-xs text-ink/45">no traffic</span></> : <span className="shimmer">calculating…</span>}</span>
-        {rush && <><span className="text-ink/55">Drive home</span><span><b>{range(rush.homeFree, rush.home)} min</b> leaving {rush.leave} <span className="text-xs text-ink/45">empty road to typical traffic</span></span></>}
-        {wk && wk.minutes <= 30 && <><span className="text-ink/55">Walk</span><span><b>{mins(wk.minutes)}</b> · {wk.distKm?.toFixed(1)} km</span></>}
-        <span className="text-ink/55">Train</span>
-        <span>{o === undefined ? <span className="text-ink/50">no station data</span> : o === null ? <span className="text-ink/60">No train route found within 2 changes of the nearest stations.</span> : tt ? <TimedSteps o={o} tt={tt} w={w} walkTxt={walkTxt} walkMin={(k) => { const l = leg(k); return l ? l.m / 80 : undefined }} changeMin={st.settings.changeMin} /> : <Steps o={o} w={w} walkTxt={walkTxt} />}</span>
-      </div>
-      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs [&>a]:py-1"><a className="text-signal hover:underline" href={gmaps(from, to, 'transit')} target="_blank" rel="noreferrer">Transit times in Google Maps ↗</a><a className="text-signal hover:underline" href={gmaps(from, to, 'driving')} target="_blank" rel="noreferrer">Traffic ↗</a></div>
-    </div>)
-}
-
-/** An area looked up by name: how to get from there to each workplace, on the same cards a saved listing shows. Nothing is saved. */
-function FoundCard({ place, wps, st, leg, onClose, pane }: { place: Place & { moved?: boolean }; wps: Workplace[]; st: AppState; leg: (k: string) => Leg | undefined; onClose: () => void; pane?: boolean }) {
-  useRush() // redraw when a rush-hour time arrives
-  const at: [number, number] = [place.lat, place.lng], name = (place.moved ? 'Near ' : '') + shortLabel(place.label)
-  return (
-    <section aria-label={`Routes from ${name}`} onKeyDown={(e) => { if (pane && e.key === 'Escape') onClose() }}
-      className={pane ? 'rise absolute inset-0 z-10 overflow-y-auto overscroll-contain rounded-3xl bg-white shadow-sm ring-1 ring-black/5' : 'swap overflow-hidden rounded-3xl bg-white shadow-sm ring-1 ring-black/5'}>
-      {pane && <div className="sticky top-0 z-20 flex items-center gap-2 bg-white px-3 py-2"><button type="button" autoFocus className="btn py-0.5" onClick={onClose}>‹ All listings</button></div>}
-      <div className="p-4">
-        <div className="mb-3 flex items-start justify-between gap-2"><div className="min-w-0"><div className="font-semibold leading-tight">{name}</div>
-          <div className="text-xs text-ink/60">A spot you searched for, not saved{place.from === 'tomtom' ? ' · found by TomTom' : ''}. Drag its pin to try another spot.</div></div>
-          {!pane && <button className="btn shrink-0 py-0.5" onClick={onClose} aria-label="Close">✕</button>}</div>
-        <div className="mb-3"><a className="btn py-0.5" href={streetViewUrl(place.lat, place.lng)} target="_blank" rel="noreferrer">Street View ↗</a></div>
-        <div className="space-y-3">
-          {wps.map((w, i) => { const l = leg('w' + w.id), k = ckey('found', w.id, 'driving')
-            const d: Commute | undefined = l ? { minutes: Math.round(l.s / 60), distKm: l.m / 1000, sig: spotSig(place.lat, place.lng, w.lat, w.lng), source: 'routing', updatedAt: '' } : undefined // the street route the map already fetched
-            return <CommuteCard key={w.id} at={at} w={w} d={d} rush={getRush(k, d?.sig)} st={st} leg={leg} i={i} /> })}
-          {!wps.length && <div className="text-sm text-ink/60">Add workplace locations to see routes.</div>}
-        </div>
-        <Around p={place} />
-      </div>
-    </section>)
-}
-
-/** The same journey with times from the timetable: how long in the train, how long you wait, and the change allowance. */
-function TimedSteps({ o, tt, w, walkTxt, walkMin, changeMin }: { o: TrainRoute; tt: TimedTrip; w: Workplace; walkTxt: (k: string, straight: number) => string; walkMin: (k: string) => number | undefined; changeMin: number }) {
-  const a = walkMin('s' + o.a.id), b = walkMin('b' + w.id), n = (x: number) => Number.isInteger(x) ? x : x.toFixed(1) // walking at 80 m a minute (4.8 km/h)
-  const c = (k: number): React.CSSProperties => ({ '--i': k, '--c': '#94a3b8' } as React.CSSProperties)
-  return (
-    <div>
-      <div className="text-sm"><b>{Math.round(tt.total)} min</b> on trains <span className="text-xs text-ink/45">· up to {Math.round(tt.totalMax)} if you just miss it</span></div>
-      {a != null && b != null && <div className="text-xs text-ink/55">Door to door about {Math.round(tt.total + a + b)} min with the walks</div>}
-      <div className="steps">
-        <div className="step walk" style={c(0)}><b className="node" /><span>Walk {walkTxt('s' + o.a.id, o.dA).replace(' walk', '')} to <b>{o.a.name}</b> <Tags s={o.a} /></span></div>
-        {tt.legs.map((l, k) => (
-          <Fragment key={k}>
-            <div className="step ride" style={{ '--i': 1 + 2 * k, '--c': '#' + l.color } as React.CSSProperties}><b className="node" /><span className="text-xs text-ink/60">Wait about {n(l.wait)} min (a train every {n(l.waitMax)}), then ride the <b className="text-ink">{l.line}</b> for {l.stops} {l.stops === 1 ? 'stop' : 'stops'}, {Math.round(l.ride)} min</span></div>
-            <div className="step" style={{ '--i': 2 + 2 * k, '--c': k < tt.legs.length - 1 ? '#' + tt.legs[k + 1].color : '#94a3b8' } as React.CSSProperties}><b className="node" style={{ borderColor: '#' + l.color }} /><span>{k < tt.legs.length - 1 ? <>Change at <b>{l.to}</b> <span className="text-xs text-ink/45">allow {changeMin} min to walk between platforms</span></> : <>Get off at <b>{l.to}</b></>}</span></div>
-          </Fragment>))}
-        <div className="step walk" style={c(2 + 2 * tt.legs.length)}><b className="node" style={{ borderColor: w.color }} /><span>Walk {walkTxt('b' + w.id, o.dB).replace(' walk', '')} to <b>{w.name}</b></span></div>
-      </div>
-    </div>
-  )
-}
-
-/** The train route as a short timeline: walk, ride, change, ride, walk. */
-function Steps({ o, w, walkTxt }: { o: TrainRoute; w: Workplace; walkTxt: (k: string, straight: number) => string }) {
-  const col = (line: string) => KINDS[LINE_KIND[line] ?? 'Other']
-  return (
-    <div className="steps">
-      <div className="step walk" style={{ '--i': 0, '--c': '#94a3b8' } as React.CSSProperties}><b className="node" /><span>Walk {walkTxt('s' + o.a.id, o.dA).replace(' walk', '')} to <b>{o.a.name}</b> <Tags s={o.a} /></span></div>
-      {o.legs.map((l, k) => (
-        <Fragment key={k}>
-          <div className="step ride" style={{ '--i': 1 + 2 * k, '--c': col(l.line) } as React.CSSProperties}><b className="node" /><span className="text-xs text-ink/60">Ride the <b style={{ color: col(l.line) }}>{l.line}</b></span></div>
-          <div className="step" style={{ '--i': 2 + 2 * k, '--c': k < o.legs.length - 1 ? col(o.legs[k + 1].line) : '#94a3b8' } as React.CSSProperties}><b className="node" style={{ borderColor: col(l.line) }} /><span>{k < o.legs.length - 1 ? <>Change at <b>{l.to.name}</b></> : <>Get off at <b>{l.to.name}</b></>}</span></div>
-        </Fragment>))}
-      <div className="step walk" style={{ '--i': 2 + 2 * o.legs.length, '--c': '#94a3b8' } as React.CSSProperties}><b className="node" style={{ borderColor: w.color }} /><span>Walk {walkTxt('b' + w.id, o.dB).replace(' walk', '')} to <b>{w.name}</b></span></div>
-    </div>
-  )
 }

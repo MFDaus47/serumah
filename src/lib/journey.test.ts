@@ -1,47 +1,28 @@
 import { describe, expect, it } from 'vitest'
 import { flowRuns, journeySteps, type Run } from './journey'
 import { textWidth } from './pdf'
-import type { TrainRoute } from './calc'
-import type { TimedTrip } from './timetable'
-import type { Station } from '../types'
+import { finder, makeNet, type Raw } from './transit'
 
-const stn = (id: string, name: string, kind: Station['kind'] = 'LRT', kinds?: Station['kinds']): Station => ({ id, name, kind, kinds, lat: 3.1, lng: 101.7 })
 const text = (runs: Run[]) => runs.map((r) => r.t).join(' ')
-const leg = (line: string, color: string, to: string, stops = 6, ride = 12, wait = 3, waitMax = 6) => ({ line, color, kind: 'LRT', from: 'x', to, stops, ride, wait, waitMax })
 const wp = { name: 'CTC Global', color: '#7c3aed' }
+const at = (k: number): [number, number] => [3.1, +(101.6 + k * 0.02).toFixed(5)]
+const net = (runs: Raw['runs']) => makeNet({ v: 2, source: '', until: '', nodes: [0, 1, 2, 3].map((k) => [`S${k}`, ...at(k)]), lines: [['Port Klang Line', '0057B8', 'KTM'], ['Kelana Jaya Line', 'D50032', 'LRT'], ['Bus 750', '0a7d5a', 'Bus']], runs })
+const trip = (runs: Raw['runs'], from: number, to: number, off = 0) => finder(net(runs), { lat: at(to)[0] + 0.003, lng: at(to)[1] }, { by: 540, changeMin: 5 })(at(from)[0] + off, at(from)[1])!
+const ktm = { l: 0, s: [0, 1], t: [0, 4], d: [500, 505] }, lrt = { l: 1, s: [1, 2, 3], t: [0, 6, 12], f: [[360, 1380, 6]] as [number, number, number][] }
 
-describe('journeySteps (the train journey as the Map card tells it: walk, ride, change, ride, walk)', () => {
-  const A = stn('a', 'Jalan Templer', 'KTM'), B = stn('b', 'Kuala Lumpur Sentral', 'LRT', ['LRT', 'KTM']), C = stn('c', 'KLCC')
-  const o: TrainRoute = { a: A, b: C, dA: 1670, dB: 131, transfers: 1, legs: [{ line: 'Port Klang Line', from: A, to: B }, { line: 'Kelana Jaya line', from: B, to: C }] }
-
-  it('without a timetable: the route only, with each line in its system colour', () => {
-    const s = journeySteps(o, null, wp, 5)
-    expect(s.map((x) => text(x.runs))).toEqual([
-      'Walk to Jalan Templer KTM (1.67 km straight line)', 'Ride the Port Klang Line', 'Change at Kuala Lumpur Sentral (allow 5 min)', 'Ride the Kelana Jaya line', 'Get off at KLCC', 'Walk to CTC Global (131 m straight line)',
-    ])
-    expect(s[1]).toMatchObject({ ride: true, color: '#2563eb' }) // KTM blue
-    expect(s[3]).toMatchObject({ ride: true, color: '#f97316' }) // LRT orange
-    expect(s[2]).toMatchObject({ color: '#2563eb', below: { color: '#f97316' } }) // the ring is the line you leave, the way on is the line you join
+describe('journeySteps (the trip as the Map card tells it: walk, ride, change, ride, walk)', () => {
+  it('tells every step with its minutes, the exact train where the timetable has one, and the wait where it does not', () => {
+    const s = journeySteps(trip([ktm, lrt], 0, 3, 0.003), wp)
+    expect(s.map((x) => text(x.runs))).toEqual(['Walk to S0 (about 5 min)', 'KTM Port Klang Line (08:25, 1 stop, 4 min)', 'Change at S1 (allow 5 min)', expect.stringMatching(/^LRT Kelana Jaya Line \(every 6 min, 2 stops, 12 min\)$/), 'Get off at S3', 'Walk to CTC Global (about 5 min)'])
+    expect(s[1]).toMatchObject({ ride: true, color: '#0057B8' }); expect(s[3]).toMatchObject({ ride: true, color: '#D50032' })
+    expect(s[2]).toMatchObject({ color: '#0057B8', below: { color: '#D50032' } }) // the ring is the line you leave, the way on is the line you join
   })
-  it('with a timetable: the minutes, the wait, and the line colours from the timetable', () => {
-    const tt = { legs: [leg('Port Klang Line', '0057B8', 'Kuala Lumpur Sentral', 1, 4, 2.5, 5), leg('Kelana Jaya Line', 'D50032', 'KLCC', 6, 12)], changes: 1, ride: 16, wait: 5, waitMax: 11, change: 5, total: 26, totalMax: 32 } as TimedTrip
-    const s = journeySteps(o, tt, wp, 5)
-    expect(text(s[1].runs)).toBe('Ride the Port Klang Line (1 stop, 4 min, wait about 2.5)')
-    expect(text(s[3].runs)).toBe('Ride the Kelana Jaya Line (6 stops, 12 min, wait about 3)')
-    expect(s[1].color).toBe('#0057B8'); expect(s[3].color).toBe('#D50032') // the timetable stores them without a #
-  })
-  it('tags the station you walk to with every system it serves, and the last walk ends in the workplace colour', () => {
-    const s = journeySteps({ ...o, a: B }, null, wp, 5)
-    expect(s[0].runs.filter((r) => r.tag).map((r) => r.t)).toEqual(['LRT', 'KTM'])
+  it('marks a bus as a bus, and the last walk ends in the workplace colour', () => {
+    const s = journeySteps(trip([{ ...lrt, l: 2 }], 1, 3), wp)
+    expect(s.flatMap((x) => x.runs).filter((r) => r.tag).map((r) => r.t)).toEqual(['BUS'])
     expect(s[s.length - 1]).toMatchObject({ color: '#7c3aed' }); expect(s[s.length - 1].below).toBeUndefined()
   })
-  it('never calls a straight-line distance a walk of that length', () => {
-    for (const x of journeySteps(o, null, wp, 5)) expect(text(x.runs)).not.toMatch(/\d (m|km) walk/i)
-  })
-  it('a line that is not in the table gets the neutral colour instead of nothing', () => {
-    const s = journeySteps({ ...o, legs: [{ line: 'Some New Line', from: A, to: C }] }, null, wp, 5)
-    expect(s[1].color).toBe('#64748b')
-  })
+  it('says a Grab is a Grab', () => expect(text(journeySteps(trip([ktm, { ...lrt, t: [0, 6, 15] }], 1, 3, 0.02), wp)[0].runs)).toMatch(/^Grab or a lift to S1 \(about \d+ min\)$/))
 })
 
 describe('flowRuns (text that wraps like a paragraph, with bold names and tags inside it)', () => {

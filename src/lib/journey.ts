@@ -1,8 +1,8 @@
 // The train journey as steps (walk, ride, change, ride, walk), the way the Map card tells it, plus a small paragraph flow so the PDF can wrap them.
-import { KINDS, LINE_KIND, TAG } from './geo'
-import { metres, type TrainRoute } from './calc'
+import { KINDS, TAG } from './geo'
+import { clock } from './hours'
 import { fitText, textWidth } from './pdf'
-import type { TimedTrip } from './timetable'
+import { stepsOf, type Transit } from './transit'
 
 /** A piece of text in a step. `tag` makes it a small coloured label (its text is the label, `tag` is its colour). `keep` never splits it across lines. */
 export interface Run { t: string; bold?: boolean; color?: string; muted?: boolean; tag?: string; keep?: boolean }
@@ -13,29 +13,24 @@ export interface Run { t: string; bold?: boolean; color?: string; muted?: boolea
 export interface Step { runs: Run[]; ride?: boolean; color: string; below?: { color: string; dotted?: boolean } }
 
 export const GREY = '#94a3b8'
-/** The timetable stores line colours without the #. */
+/** A colour with its #. */
 export const hex = (c: string) => (/^[0-9a-f]{6}$/i.test(c) ? `#${c}` : c)
 
-export function journeySteps(o: TrainRoute, tt: TimedTrip | null, w: { name: string; color: string }, changeMin: number): Step[] {
-  const sys = (line: string) => KINDS[LINE_KIND[line] ?? 'Other']
-  const n = (x: number) => (Number.isInteger(x) ? String(x) : x.toFixed(1))
-  const legs = tt
-    ? tt.legs.map((l) => ({ line: l.line, color: hex(l.color), to: l.to, info: `${l.stops} ${l.stops === 1 ? 'stop' : 'stops'}, ${Math.round(l.ride)} min, wait about ${n(l.wait)}` }))
-    : o.legs.map((l) => ({ line: l.line, color: sys(l.line), to: l.to.name, info: '' }))
-  const steps: Step[] = [{
-    runs: [{ t: 'Walk to' }, { t: o.a.name, bold: true }, ...(o.a.kinds?.length ? o.a.kinds : [o.a.kind]).map((k) => ({ t: TAG[k], tag: KINDS[k] })), { t: `(${metres(o.dA)} straight line)`, muted: true, keep: true }],
-    color: GREY, below: { color: GREY, dotted: true },
-  }]
-  legs.forEach((l, k) => {
-    const last = k === legs.length - 1
-    steps.push({ runs: [{ t: 'Ride the' }, { t: l.line, bold: true, color: l.color }, ...(l.info ? [{ t: `(${l.info})`, muted: true, keep: true }] : [])], ride: true, color: l.color })
-    steps.push({
-      runs: last ? [{ t: 'Get off at' }, { t: l.to, bold: true }] : [{ t: 'Change at' }, { t: l.to, bold: true }, { t: `(allow ${changeMin} min)`, muted: true, keep: true }],
-      color: l.color, below: last ? { color: GREY, dotted: true } : { color: legs[k + 1].color },
-    })
+export function journeySteps(t: Transit, w: { name: string; color: string }): Step[] {
+  const all = stepsOf(t, w.name), out: Step[] = [], n = (x: number) => Math.max(1, Math.round(x)), aside = (s: string): Run => ({ t: `(${s})`, muted: true, keep: true })
+  all.forEach((s, i) => {
+    const next = all[i + 1], on = next?.kind === 'ride' ? { color: next.color } : { color: GREY, dotted: true }
+    if (s.kind === 'walk' || s.kind === 'lift') out.push({ runs: [{ t: s.kind === 'walk' ? 'Walk to' : 'Grab or a lift to' }, { t: s.to, bold: true }, aside(`about ${n(s.min)} min`)], color: next ? GREY : w.color, below: next && { color: GREY, dotted: true } })
+    else if (s.kind === 'change') {
+      const last = all[i - 1]
+      out.push({ runs: [{ t: 'Change at' }, { t: s.at, bold: true }, ...(s.to !== s.at ? [{ t: 'to' }, { t: s.to, bold: true }] : []), aside(`allow ${n(s.min)} min`)], color: last?.kind === 'ride' ? last.color : GREY, below: on })
+    } else {
+      out.push({ runs: [{ t: s.mode === 'Bus' ? 'BUS' : TAG[s.mode], tag: s.mode === 'Bus' ? '#0a7d5a' : KINDS[s.mode] }, { t: s.line, bold: true, color: s.color }, aside(`${s.every ? `every ${n(s.every)} min` : clock(s.dep)}, ${s.stops} ${s.stops === 1 ? 'stop' : 'stops'}, ${n(s.min)} min`)], ride: true, color: s.color })
+      if (next?.kind !== 'change') out.push({ runs: [{ t: 'Get off at' }, { t: s.to, bold: true }], color: s.color, below: { color: GREY, dotted: true } })
+    }
   })
-  steps.push({ runs: [{ t: 'Walk to' }, { t: w.name, bold: true }, { t: `(${metres(o.dB)} straight line)`, muted: true, keep: true }], color: w.color })
-  return steps
+  if (out.length) delete out[out.length - 1].below
+  return out
 }
 
 const same = (a: Run, b: Run) => !a.tag && !b.tag && !!a.bold === !!b.bold && a.color === b.color && !!a.muted === !!b.muted

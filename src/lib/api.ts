@@ -1,6 +1,7 @@
 import type { Furnishing, Property, Saved } from '../types'
 import type { Rush } from './rush'
-import type { Range } from './carareas'
+import type { Hours } from './hours'
+import type { Range } from './areas'
 import type { Place } from './places'
 import type { StreetPhoto } from './streetphotos'
 
@@ -61,16 +62,16 @@ export const api = {
     if (!r.ok) throw new Error(j.error ?? 'Preview failed')
     return j
   },
-  async traffic(from: { lat: number; lng: number }, to: { lat: number; lng: number }): Promise<Rush & { cached?: boolean }> {
-    const r = await call('/traffic', { method: 'POST', body: JSON.stringify({ from, to }) }), j = await body(r)
+  async traffic(from: { lat: number; lng: number }, to: { lat: number; lng: number }, hours: Partial<Hours> = {}): Promise<Rush & { cached?: boolean }> {
+    const r = await call('/traffic', { method: 'POST', body: JSON.stringify({ from, to, ...hours }) }), j = await body(r)
     if (j.off) throw Object.assign(new TrafficOff('Rush-hour times are not set up'), { code: 'off' })
     if (r.status === 503) throw Object.assign(new TrafficOff(j.error), { code: j.code as string })
     if (!r.ok) throw new Error(j.error ?? 'Could not get rush-hour times')
     return j
   },
-  /** How far you can drive from a point in each of `minutes`, leaving work at the evening rush (TomTom, through the server). */
-  async reach(from: { lat: number; lng: number }, minutes: number[]): Promise<Range[]> {
-    const r = await call('/reach', { method: 'POST', body: JSON.stringify({ from, minutes }) }), j = await body(r)
+  /** How far you can drive from a point in each of `minutes`, leaving work at `leave` (TomTom, through the server). */
+  async reach(from: { lat: number; lng: number }, minutes: number[], leave?: string): Promise<Range[]> {
+    const r = await call('/reach', { method: 'POST', body: JSON.stringify({ from, minutes, leave }) }), j = await body(r)
     if (j.off) throw Object.assign(new TrafficOff('Car times need a TomTom key on the server'), { code: 'off' })
     if (r.status === 503) throw Object.assign(new TrafficOff(j.error), { code: j.code as string })
     if (!r.ok) throw new Error(j.error ?? 'Could not get drive ranges')

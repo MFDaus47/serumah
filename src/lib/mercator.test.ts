@@ -23,6 +23,14 @@ describe('mercatorView (which tiles to draw, and where a position falls on them)
     const fits = (z: number) => (worldX(101.6866, z) - worldX(101.5183, z)) * v.ppp + 44 <= box.w && (worldY(3.0738, z) - worldY(3.1337, z)) * v.ppp + 44 <= box.h
     expect(fits(v.z)).toBe(true); expect(fits(v.z + 1)).toBe(false)
   })
+  it('fills the box as far as the padding whatever the distance, not only when a whole zoom step happens to fit', () => {
+    for (const k of [0.05, 0.07, 0.1, 0.14, 0.2, 0.28, 0.4]) {
+      const w = mercatorView([[3.1, 101.5], [3.1 + k / 8, 101.5 + k]], box, 22), left = w.at(3.1, 101.5)[0], right = w.at(3.1, 101.5 + k)[0]
+      expect(right - left).toBeGreaterThan(box.w - 44 - 3); expect(right - left).toBeLessThanOrEqual(box.w - 44)
+      expect(w.ppp).toBeGreaterThan(0.44); expect(w.ppp).toBeLessThanOrEqual(0.9) // street names neither tiny nor blurred
+      expect(w.tiles.length).toBeLessThanOrEqual(24)
+    }
+  })
   it('puts east on the right and north at the top', () => {
     expect(v.at(3.1, 101.7)[0]).toBeGreaterThan(v.at(3.1, 101.6)[0]); expect(v.at(3.2, 101.6)[1]).toBeLessThan(v.at(3.1, 101.6)[1])
   })

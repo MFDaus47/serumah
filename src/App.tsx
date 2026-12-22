@@ -5,6 +5,14 @@ import { inviteLink } from './lib/api'
 import { DataTools, InviteButton } from './DataTools'
 import { AutoCtx, useAutomation } from './lib/auto'
 import Backdrop from './Backdrop'
+import { Adder } from './Adder'
+import { clipKey, takeClip } from './lib/clip'
+import { pageOf } from './lib/open'
+
+// A listing handed over by the bookmark or an Android share. Read once, then taken out of the address, so a reload does not add it again.
+// It waits here while the app is locked.
+const clip = takeClip(location, clipKey())
+if (clip) history.replaceState(null, '', location.pathname + '#Listings')
 
 // Each page is its own chunk. The lock screen then downloads none of them, and Leaflet (the biggest dependency) is only
 // fetched with the Map page. After unlocking, the rest are fetched in the background so switching tabs stays instant.
@@ -28,7 +36,7 @@ const ICON: Record<Page, ReactNode> = {
   Costs: <><rect x="2.5" y="6" width="19" height="13" rx="2.5" /><path d="M2.5 10h19M16.5 15h1.5" /></>,
 }
 const Icon = ({ p }: { p: Page }) => <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{ICON[p]}</svg>
-const fromHash = (): Page => { const h = decodeURIComponent(location.hash.slice(1)); return h in LOAD ? (h as Page) : 'Map' }
+const fromHash = (): Page => { const h = pageOf(location.hash); return h in LOAD ? (h as Page) : 'Map' }
 
 const Logo = ({ size = 30 }: { size?: number }) => <img src="/logo.png" width={size} height={size} alt="" decoding="async" className="rounded-[22%]" style={{ boxShadow: "0 1px 2px #1a24591a, 0 4px 14px -4px #3c5ac866" }} />
 
@@ -131,7 +139,7 @@ function Shell() {
             className={`relative z-10 cursor-pointer rounded-full px-4 py-1 text-sm font-medium transition-colors ${page === n ? '' : 'text-ink/60 hover:text-ink'}`}>{n}</button>)}
         </nav>
         <div className="ml-auto flex min-w-0 items-center gap-2 text-xs text-ink/60">
-          {status && <span className="fade flex min-w-0 max-w-[34ch] items-center gap-2 sm:max-w-none"><span className="dot shrink-0 animate-pulse bg-signal" /><span className="truncate" title={status}>{status}</span>{/paused|Couldn't/.test(status) && <button className="btn shrink-0 py-0.5" onClick={retry}>Retry</button>}</span>}
+          {status && <span className="fade flex min-w-0 max-w-[34ch] items-center gap-2 sm:max-w-[30ch] 2xl:max-w-none"><span className="dot shrink-0 animate-pulse bg-signal" /><span className="truncate" title={status}>{status}</span>{/paused|Couldn't/.test(status) && <button className="btn shrink-0 py-0.5" onClick={retry}>Retry</button>}</span>}
           <span className="hidden items-center gap-1.5 sm:flex" title={label}><span className="dot transition-colors" style={{ background: dot }} />{label}</span>
           <button className="btn shrink-0 py-1" disabled={!canUndo} onClick={undo} title="Undo (Ctrl+Z)" aria-label="Undo">↶<span className="hidden sm:inline"> Undo</span></button>
           <DataMenu />
@@ -141,9 +149,11 @@ function Shell() {
       <main className="safe-x mx-auto max-w-[1600px] p-3 pb-[calc(5.5rem+env(safe-area-inset-bottom))] max-sm:pt-[calc(.75rem+env(safe-area-inset-top))] sm:p-4">
         {saveError && <div className="mb-3 rounded-xl bg-red-50 p-3 text-sm text-red-700">{saveError}</div>}
         <AutoCtx.Provider value={auto}>
-          <Suspense fallback={<div className="grid h-[50dvh] place-items-center"><div className="float"><Logo size={44} /></div></div>}>
-            <div key={page} className="slide"><Current /></div>
-          </Suspense>
+          <Adder clip={clip}>
+            <Suspense fallback={<div className="grid h-[50dvh] place-items-center"><div className="float"><Logo size={44} /></div></div>}>
+              <div key={page} className="slide"><Current /></div>
+            </Suspense>
+          </Adder>
         </AutoCtx.Provider>
       </main>
       {/* Phones: a bottom tab bar, where thumbs reach, like native apps. It sits above the home indicator via the safe-area inset. */}
@@ -151,7 +161,7 @@ function Shell() {
         {(Object.keys(LOAD) as Page[]).map((n) => <button key={n} onClick={() => go(n)} aria-current={page === n ? 'page' : undefined}><Icon p={n} /><span>{n}</span></button>)}
       </nav>
       <div className="toasts" aria-live="polite">
-        {/paused|Couldn't/.test(status) && <div className="toast warn sm:hidden">{status}<button onClick={retry}>Retry</button><span className="w-1" /></div>}
+        {/paused|Couldn't/.test(status) && <div className="toast warn sm:!hidden">{status}<button onClick={retry}>Retry</button><span className="w-1" /></div>}
         {toasts.map((t) => <div key={t.id} className={`toast ${t.tone === 'warn' ? 'warn' : ''}`}>{t.text}{t.undo && <button onClick={() => { undo(); dismiss(t.id) }}>Undo</button>}<span className="w-1" /></div>)}
       </div>
     </div>
