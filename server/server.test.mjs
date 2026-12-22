@@ -172,16 +172,49 @@ describe('rush-hour drive times (TomTom)', () => {
     expect(b.pathname).toContain('/3.2,101.7:3.1,101.6/'); expect(b.searchParams.get('departAt')).toBe(`${r.day}T18:00:00+08:00`)
     expect(a.searchParams.get('computeTravelTimeFor')).toBe('all')
   })
-  it('stays off without a key, never leaks the key, and keeps nothing on disk', async () => {
+  it('stays off without a key, never leaks the key, and writes only its cache', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'rf-traffic-'))
     const mk = (extra) => { const a = createApp({ dataDir: dir, ...extra }); return new Promise((r) => a.listen(0, '127.0.0.1', () => r(a))) }
     const post = (a) => fetch(`http://127.0.0.1:${a.address().port}/api/traffic`, { method: 'POST', body: JSON.stringify({ from: { lat: 3.1, lng: 101.6 }, to: { lat: 3.2, lng: 101.7 } }) })
     const off = await mk({}); const r0 = await post(off); expect(r0.status).toBe(200); expect((await r0.json()).off).toBe(true); off.close()
     const on = await mk({ tomtomKey: 'SECRET-KEY', trafficFetch: async () => summary(30, 20) })
     const r1 = await post(on); expect(r1.status).toBe(200); expect((await r1.json()).toWork).toBe(30); on.close()
-    expect(readdirSync(dir)).toEqual([]) // TomTom's terms forbid storing results
+    expect(readdirSync(dir)).toEqual(['rush-cache.json']); expect(readFileSync(join(dir, 'rush-cache.json'), 'utf8')).not.toContain('SECRET-KEY')
+    rmSync(join(dir, 'rush-cache.json')) // or the next server would answer from it
     const bad = await mk({ tomtomKey: 'SECRET-KEY', trafficFetch: async () => new Response('{}', { status: 403 }) })
     const rb = await post(bad); const txt = await rb.text(); expect(txt).not.toContain('SECRET-KEY'); expect(JSON.parse(txt).code).toBe('refused'); bad.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+})
+
+describe('rush-hour times kept on the server (the owner’s choice for a private tool; TomTom’s terms forbid it)', () => {
+  const summary = () => new Response(JSON.stringify({ routes: [{ summary: { noTrafficTravelTimeInSeconds: 1200, historicTrafficTravelTimeInSeconds: 1800 } }] }))
+  const mk = (dir, trafficFetch) => { const a = createApp({ dataDir: dir, tomtomKey: 'k', tomtomGapMs: 0, trafficFetch }); return new Promise((r) => a.listen(0, '127.0.0.1', () => r(a))) }
+  const ask = async (a, lat = 3.2) => (await fetch(`http://127.0.0.1:${a.address().port}/api/traffic`, { method: 'POST', body: JSON.stringify({ from: { lat: 3.1, lng: 101.6 }, to: { lat, lng: 101.7 } }) })).json()
+  const tmp = () => mkdtempSync(join(tmpdir(), 'rf-kept-'))
+
+  it('asks TomTom once per trip, across reloads and restarts', async () => {
+    const dir = tmp(); let calls = 0
+    const tt = async () => { calls++; return summary() }
+    const a = await mk(dir, tt)
+    const first = await ask(a); expect(calls).toBe(2); expect(first).toMatchObject({ toWork: 30, free: 20 }); expect(first.cached).toBeUndefined()
+    expect(await ask(a)).toEqual({ ...first, cached: true }); expect(calls).toBe(2)
+    await ask(a, 3.3); expect(calls).toBe(4) // another trip is another question
+    a.close()
+    const b = await mk(dir, tt); expect((await ask(b)).cached).toBe(true); expect(calls).toBe(4); b.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  it('asks again after 30 days, never keeps a failure and shrugs off a damaged file', async () => {
+    const dir = tmp(), file = join(dir, 'rush-cache.json'); let calls = 0, fail = true
+    const tt = async () => { calls++; return fail ? new Response('{}', { status: 403 }) : summary() }
+    writeFileSync(file, '{not json')
+    const a = await mk(dir, tt)
+    expect((await ask(a)).code).toBe('refused'); fail = false
+    expect((await ask(a)).toWork).toBe(30); a.close()
+    const kept = JSON.parse(readFileSync(file, 'utf8'))
+    for (const e of Object.values(kept)) e.at -= 31 * 86400000
+    writeFileSync(file, JSON.stringify(kept))
+    const before = calls, b = await mk(dir, tt); expect((await ask(b)).cached).toBeUndefined(); expect(calls).toBe(before + 2); b.close()
     rmSync(dir, { recursive: true, force: true })
   })
 })

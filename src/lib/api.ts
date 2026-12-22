@@ -61,7 +61,7 @@ export const api = {
     if (!r.ok) throw new Error(j.error ?? 'Preview failed')
     return j
   },
-  async traffic(from: { lat: number; lng: number }, to: { lat: number; lng: number }): Promise<Rush> {
+  async traffic(from: { lat: number; lng: number }, to: { lat: number; lng: number }): Promise<Rush & { cached?: boolean }> {
     const r = await call('/traffic', { method: 'POST', body: JSON.stringify({ from, to }) }), j = await body(r)
     if (j.off) throw Object.assign(new TrafficOff('Rush-hour times are not set up'), { code: 'off' })
     if (r.status === 503) throw Object.assign(new TrafficOff(j.error), { code: j.code as string })

@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { TABLES, csvOf, readDb, readRev, writeDb } from './db.mjs'
 import { checkListingUrl, limiter, memo, previewListing } from './preview.mjs'
 import { streetPhotoFile, streetPhotos } from './streetphotos.mjs'
-import { paced, peakTimes, reachRanges, searchPlaces } from './traffic.mjs'
+import { paced, peakTimes, reachRanges, searchPlaces, keptOnDisk } from './traffic.mjs'
 import { renderShare } from './share.mjs'
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain' }
@@ -141,21 +141,25 @@ export function createApp({ dataDir, accessCode = '', distDir, trustProxy = fals
   }
 
   /** POST { url } -> { outcome: ok | partial | empty | blocked | failed, fields, reason?, note? }. Upstream trouble is a 200 with an outcome, not an error: our API worked. */
-  // Typical rush-hour drive times for one property-to-workplace trip (2 TomTom requests). The key stays on the server, and no
-  // result is kept anywhere (TomTom's terms forbid it). 503, not 429, for "not now": the app reads 429 as a wrong access code.
+  // Typical rush-hour drive times for one property-to-workplace trip (2 TomTom requests). The key stays on the server. The answer
+  // is kept 30 days (see traffic.mjs for why that is the owner's call). 503, not 429, for "not now": the app reads 429 as a wrong access code.
+  const rush = keptOnDisk(join(dataDir, 'rush-cache.json'), 30 * 86400000)
   async function trafficRoute(req, res) {
     if (!tomtomKey) return json(res, 200, { off: true }) // 200, not an error: this is normal, and a failed request would show in the console on every visit
     let b; try { b = JSON.parse(await readBody(req, 2048)) } catch { return json(res, 400, { error: 'Send from and to' }) }
     const ok = (p) => p && Number.isFinite(p.lat) && Number.isFinite(p.lng) && Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180
     if (!ok(b.from) || !ok(b.to)) return json(res, 400, { error: 'Send from and to' })
-    try { json(res, 200, await peakTimes({ key: tomtomKey, from: b.from, to: b.to, fetchImpl: tomtomFetch, ...trafficTimes })) }
+    const trip = [b.from.lat, b.from.lng, b.to.lat, b.to.lng].map((n) => n.toFixed(5)).concat(trafficTimes.arrive, trafficTimes.leave).join()
+    const kept = rush.get(trip)
+    if (kept) return json(res, 200, { ...kept, cached: true })
+    try { const r = await peakTimes({ key: tomtomKey, from: b.from, to: b.to, fetchImpl: tomtomFetch, ...trafficTimes }); rush.set(trip, r); json(res, 200, r) }
     catch (e) { tomtomFailed(res, e) }
   }
   const tomtomFailed = (res, e) => json(res, 503, e.status === 401 || e.status === 403 ? { error: 'TomTom refused the key. Check TOMTOM_KEY in .env.', code: 'refused' }
     : e.status === 429 ? { error: 'TomTom says too many requests at once. Wait a few seconds and try again.', code: 'busy' }
     : { error: 'TomTom did not answer. It will be tried again later.', code: 'busy' })
 
-  // How far you can drive from a workplace in 15, 30... minutes at the evening rush (one TomTom request per budget). Kept nowhere, like the times above.
+  // How far you can drive from a workplace in 15, 30... minutes at the evening rush (one TomTom request per budget). Kept nowhere.
   async function reachRoute(req, res) {
     if (!tomtomKey) return json(res, 200, { off: true })
     let b; try { b = JSON.parse(await readBody(req, 2048)) } catch { return json(res, 400, { error: 'Send from and minutes' }) }
@@ -166,7 +170,7 @@ export function createApp({ dataDir, accessCode = '', distDir, trustProxy = fals
     catch (e) { tomtomFailed(res, e) }
   }
 
-  // A typed place name -> up to five TomTom matches (the backup for OpenStreetMap's search). Kept nowhere, like the times above.
+  // A typed place name -> up to five TomTom matches (the backup for OpenStreetMap's search). Kept nowhere.
   // One visitor gets a few dozen in ten minutes: far more than typing needs, far less than a script would want. 503 for "not now", as above.
   const searchLimit = limiter(30, 10 * 60_000)
   async function searchRoute(req, res) {

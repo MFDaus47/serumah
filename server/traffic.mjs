@@ -1,5 +1,9 @@
 // Typical drive times from TomTom's Routing API: a prediction from past traffic for an ordinary future weekday, not live traffic.
-// TomTom's terms forbid storing or caching its results, so nothing here keeps anything: every call asks TomTom again.
+// TomTom's terms (11.4) forbid keeping results on a server. The owner chose to keep the rush-hour times anyway (keptOnDisk, used by
+// /api/traffic) for a private, temporary tool. Place search and drive ranges are still not kept.
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
+
 const BASE = 'https://api.tomtom.com/routing/1/calculateRoute/'
 
 /** The next Tuesday to Thursday at least two days away (Monday and Friday jams differ), as YYYY-MM-DD on the Kuala Lumpur clock. */
@@ -59,6 +63,22 @@ export async function reachRanges({ key, from, minutes, leave = '18:00', fetchIm
 }
 
 const SEARCH = 'https://api.tomtom.com/search/2/search/'
+
+/** Answers by key, in one JSON file so a reload or restart does not ask again. Old or surplus entries go when a new one is written. */
+export function keptOnDisk(file, ms, max = 2000) {
+  let map
+  const load = () => { if (!map) { try { map = new Map(Object.entries(JSON.parse(readFileSync(file, 'utf8')))) } catch { map = new Map() } } return map }
+  const fresh = (e) => Date.now() - e?.at < ms
+  return {
+    get: (key) => (fresh(load().get(key)) ? load().get(key).r : undefined),
+    set(key, r) {
+      load().delete(key); map.set(key, { at: Date.now(), r }) // newest last, so the size limit drops the oldest
+      for (const [k, e] of map) if (!fresh(e) || map.size > max) map.delete(k)
+      try { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file + '.tmp', JSON.stringify(Object.fromEntries(map))); renameSync(file + '.tmp', file) }
+      catch { /* a cache that cannot be written only makes the app slower */ }
+    },
+  }
+}
 
 /** TomTom's best matches for a typed place name, leaning towards Kuala Lumpur: the backup for when OpenStreetMap finds nothing. Kept nowhere. */
 export async function searchPlaces({ key, q, fetchImpl = fetch }) {

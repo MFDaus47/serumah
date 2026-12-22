@@ -256,7 +256,7 @@ export default function MapPage() {
   }, [sig]) // eslint-disable-line react-hooks/exhaustive-deps
   const leg = (k: string) => { const l = lines[`${sig}|${k}`]; return typeof l === 'object' ? l : undefined }
   const line = (k: string) => leg(k)?.line
-  // Typical rush-hour times for a looked-up area, asked like a saved listing's and kept in memory only (see lib/rush.ts). It waits
+  // Typical rush-hour times for a looked-up area, asked like a saved listing's (see lib/rush.ts). It waits
   // a moment first, so dragging the pin around does not ask for every place it passes.
   useEffect(() => {
     if (!found) return

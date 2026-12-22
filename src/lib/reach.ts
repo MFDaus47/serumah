@@ -7,7 +7,7 @@ import type { Workplace } from '../types'
 /** Drive-time outlines asked for, in minutes. Four per workplace: that is four TomTom requests, once per visit. */
 export const BUDGETS = [15, 30, 45, 60]
 
-// Kept in memory only, like the rush-hour times: TomTom's terms forbid storing its results. A moved workplace has a new key, so it is asked again.
+// Kept in memory only: TomTom's terms forbid storing its results. A moved workplace has a new key, so it is asked again.
 const cache = new Map<string, Range[]>(), pending = new Map<string, Promise<Range[]>>()
 const keyOf = (w: Workplace) => `${w.id}|${sig(w.lat, w.lng)}`
 const ask = (w: Workplace) => {

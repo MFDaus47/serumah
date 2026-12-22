@@ -9,53 +9,90 @@ import { streetPhotoFile, streetPhotos } from './streetphotos.mjs'
 const AT = { lat: 3.15, lng: 101.65 }
 const south = (m) => ({ type: 'Point', coordinates: [AT.lng, AT.lat - m / 111320] })
 const rec = (id, m, heading, extra = {}) => ({ id, thumb_256_url: `https://cdn.test/${id}.jpg`, computed_geometry: south(m), computed_compass_angle: heading, captured_at: Date.UTC(2024, 5, 1), creator: { username: 'amy', id: '1' }, is_pano: false, ...extra })
-const graph = (...data) => async () => new Response(JSON.stringify({ data }))
+// A pretend Mapillary that behaves like the real one: a box search answers with what is inside the box, asking for ids answers
+// with those photos, and each reply carries only the fields asked for.
+const answer = (data, link) => {
+  const u = new URL(link), ids = u.searchParams.get('image_ids')?.split(','), fields = u.searchParams.get('fields').split(',')
+  const [w, s, e, n] = (u.searchParams.get('bbox') ?? '').split(',').map(Number)
+  const inside = (r) => { const p = (r.computed_geometry ?? r.geometry)?.coordinates; return !p || (p[0] >= w && p[0] <= e && p[1] >= s && p[1] <= n) }
+  return new Response(JSON.stringify({ data: data.filter((r) => (ids ? ids.includes(r.id) : inside(r))).map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => k === 'id' || fields.includes(k)))) }))
+}
+const graph = (...data) => async (link) => answer(data, link)
 
 describe('streetPhotos (Mapillary photos around a spot)', () => {
-  it('asks for photos within 50 m, with the token in a header and never in the address', async () => {
-    const seen = []
-    await streetPhotos({ token: 'SECRET', ...AT, fetchImpl: async (u, init) => { seen.push([new URL(u), init]); return new Response('{"data":[]}') } })
-    const [u, init] = seen[0]
+  const at = (s, e = 0) => ({ type: 'Point', coordinates: [AT.lng + e / (111320 * Math.cos((AT.lat * Math.PI) / 180)), AT.lat - s / 111320] })
+  const half = (u) => { const [w, s, e, n] = u.searchParams.get('bbox').split(',').map(Number); return [Math.round(((n - s) / 2) * 111320), Math.round(((e - w) / 2) * 111320 * Math.cos((AT.lat * Math.PI) / 180)), (w + e) / 2, (s + n) / 2] }
+  // records 12 m apart in two rows: 14 different views, all close
+  const many = Array.from({ length: 14 }, (_, i) => rec(String(500 + i), 0, 0, { computed_geometry: at(20 + 15 * (i % 2), -36 + 12 * Math.floor(i / 2)) }))
+  const spy = (data) => { const seen = [], fetchImpl = async (link, init) => { seen.push([new URL(link), init]); return answer(data, link) }; return { seen, fetchImpl } }
+
+  it('looks close first, then asks for picture links of the chosen 12 only, with the token in a header and never in the address', async () => {
+    const { seen, fetchImpl } = spy(many)
+    const r = await streetPhotos({ token: 'SECRET', ...AT, fetchImpl })
+    expect(r).toHaveLength(12); expect(seen).toHaveLength(2)
+    const [[u], [links]] = seen
     expect(u.origin + u.pathname).toBe('https://graph.mapillary.com/images')
-    expect(Object.fromEntries(['lat', 'lng', 'radius', 'limit'].map((k) => [k, u.searchParams.get(k)]))).toEqual({ lat: '3.15', lng: '101.65', radius: '50', limit: '50' })
-    expect(u.searchParams.get('fields')).toContain('thumb_256_url')
-    expect(init.headers.Authorization).toBe('OAuth SECRET')
-    expect(u.href).not.toContain('SECRET')
+    expect(half(u).slice(0, 2)).toEqual([50, 50]); expect(half(u)[2]).toBeCloseTo(AT.lng, 6); expect(half(u)[3]).toBeCloseTo(AT.lat, 6)
+    expect(u.searchParams.get('limit')).toBe('2000')
+    expect(u.searchParams.get('fields')).not.toContain('thumb') // links for thousands of photos would take too long
+    expect(links.searchParams.get('image_ids').split(',')).toEqual(r.map((x) => x.id))
+    expect(links.searchParams.get('fields')).toBe('id,thumb_256_url,creator')
+    for (const [url, init] of seen) { expect(init.headers.Authorization).toBe('OAuth SECRET'); expect(url.href).not.toContain('SECRET') }
   })
 
-  it('keeps pictures that look at the spot from 6 to 50 m, best first (about 25 m shows a whole front)', async () => {
+  it('widens to 150 m only when the close box gives fewer than 12, and keeps the close ones first', async () => {
+    const { seen, fetchImpl } = spy([rec('1', 40, 180), rec('2', 120, 0)]) // close but looking away; far but looking at it
+    const r = await streetPhotos({ token: 't', ...AT, fetchImpl })
+    expect(r.map((x) => x.id)).toEqual(['1', '2'])
+    expect(seen.slice(0, 2).map(([u]) => half(u)[0])).toEqual([50, 150])
+    expect(seen).toHaveLength(3)
+  })
+
+  it('still shows the close ones when the wide search fails; with nothing close it passes the failure on', async () => {
+    const failsWide = (data) => async (link) => { const u = new URL(link); return u.searchParams.has('bbox') && half(u)[0] > 100 ? new Response('{}', { status: 500 }) : answer(data, link) }
+    expect((await streetPhotos({ token: 't', ...AT, fetchImpl: failsWide([rec('1', 25, 0)]) })).map((x) => x.id)).toEqual(['1'])
+    await expect(streetPhotos({ token: 't', ...AT, fetchImpl: failsWide([]) })).rejects.toMatchObject({ status: 500 })
+  })
+
+  it('offers pictures looking at the spot first, then the others, then 360 ones, nearest to 25 m first in each', async () => {
     const r = await streetPhotos({ token: 't', ...AT, fetchImpl: graph(
-      rec('1001', 40, 0), // far but looking at it
+      rec('1001', 45, 0), // looking at it, further off
       rec('1002', 25, 0), // best
-      rec('1003', 25, 180), // looking away
-      rec('1004', 25, 90), // looking along the street
-      rec('1005', 30, 40), // 40 degrees off: still in view
-      rec('1006', 3, 0), // standing at the wall
-      rec('1007', 25, 0, { is_pano: true }), // a flattened 360 picture
+      rec('1003', 40, 180), // looking away: a car's camera often is, so still offered
+      rec('1004', 25, 90, { computed_geometry: at(25, 20) }), // looking along the street
+      rec('1007', 25, 0, { computed_geometry: at(25, -20), is_pano: true }), // a flattened 360 picture
       rec('1008', 25, 0, { computed_geometry: undefined, geometry: undefined }), // no position
-      rec('1009', 25, undefined, { computed_compass_angle: undefined }), // no heading
-      rec('1010', 22, undefined, { computed_compass_angle: undefined, compass_angle: 5 }), // only the camera's own heading
-      rec('1011', 25, 0, { computed_geometry: undefined, geometry: south(24) }), // only the camera's own position
+      rec('1009', 48, undefined, { computed_compass_angle: undefined }), // no heading
+      rec('1012', 0, 0, { computed_geometry: at(140, 100) }), // inside the wide box, but 172 m away
     ) })
-    expect(r.map((x) => x.id)).toEqual(['1002', '1011', '1010', '1005', '1001'])
+    expect(r.map((x) => x.id)).toEqual(['1002', '1001', '1004', '1003', '1009', '1007'])
     expect(r[0]).toEqual({ id: '1002', thumb: 'https://cdn.test/1002.jpg', m: 25, by: 'amy', year: 2024 })
+    expect(r.at(-1).pano).toBe(true)
   })
 
-  it('drops a bad id or a picture link that is not https, tidies the contributor name, and gives at most 12', async () => {
+  it('thins out frames of one drive: one per 10 m looking the same way', async () => {
+    const r = await streetPhotos({ token: 't', ...AT, fetchImpl: graph(...Array.from({ length: 10 }, (_, i) => rec(String(100 + i), 20 + i * 3, 0)), rec('200', 26, 180)) })
+    expect(r.map((x) => x.id)).toEqual(['102', '106', '200'])
+  })
+
+  it('drops a bad id or a picture link that is not https, and tidies the contributor name', async () => {
     const r = await streetPhotos({ token: 't', ...AT, fetchImpl: graph(
-      rec('x1', 25, 0), rec('3001', 25, 0, { thumb_256_url: 'http://cdn.test/a.jpg' }), rec('3002', 25, 0, { thumb_256_url: 'javascript:alert(1)' }),
+      rec('x1', 10, 0),
+      rec('3001', 0, 0, { computed_geometry: at(25, 30), thumb_256_url: 'http://cdn.test/a.jpg' }),
+      rec('3002', 0, 0, { computed_geometry: at(25, -30), thumb_256_url: 'javascript:alert(1)' }),
       rec('3003', 25, 0, { creator: { username: `  Amy\n\tLee ${'z'.repeat(80)}` } }),
-      ...Array.from({ length: 30 }, (_, i) => rec(String(4000 + i), 20 + i, 0)),
     ) })
-    expect(r).toHaveLength(12)
-    expect(r.map((x) => x.id)).not.toContain('x1'); expect(r.map((x) => x.id)).not.toContain('3001'); expect(r.map((x) => x.id)).not.toContain('3002')
-    const lee = r.find((x) => x.id === '3003'); expect(lee.by.startsWith('Amy Lee zzz')).toBe(true); expect(lee.by.length).toBeLessThanOrEqual(40)
+    expect(r.map((x) => x.id)).toEqual(['3003'])
+    expect(r[0].by.startsWith('Amy Lee zzz')).toBe(true); expect(r[0].by.length).toBeLessThanOrEqual(40)
   })
 
-  it('passes on the status when Mapillary refuses, treats a reply with nothing in it as no photos, and a garbled one as trouble', async () => {
+  it('passes on the status when Mapillary refuses, and treats a reply without a photo list as trouble, not as "no photos"', async () => {
     await expect(streetPhotos({ token: 't', ...AT, fetchImpl: async () => new Response('{}', { status: 401 }) })).rejects.toMatchObject({ status: 401 })
-    expect(await streetPhotos({ token: 't', ...AT, fetchImpl: async () => new Response('{}') })).toEqual([])
+    await expect(streetPhotos({ token: 't', ...AT, fetchImpl: async () => new Response('{}') })).rejects.toMatchObject({ status: 502 })
     await expect(streetPhotos({ token: 't', ...AT, fetchImpl: async () => new Response('<html>') })).rejects.toMatchObject({ status: 502 })
+    const { seen, fetchImpl } = spy([])
+    expect(await streetPhotos({ token: 't', ...AT, fetchImpl })).toEqual([])
+    expect(seen.some(([u]) => u.searchParams.has('image_ids'))).toBe(false) // nothing chosen, nothing to ask for
   })
 })
 
