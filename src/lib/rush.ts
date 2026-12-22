@@ -3,9 +3,8 @@ import { useSyncExternalStore } from 'react'
 /** Typical rush-hour drive for one trip, from TomTom. Free = empty roads, toWork = arriving by `arrive`, home = leaving at `leave`. */
 export interface Rush { toWork: number; free: number; home: number; homeFree: number; arrive: string; leave: string }
 
-// Kept in memory only. TomTom's terms forbid storing its results, so these are never saved to the CSV files, the server or
-// the browser's storage: they are fetched again on each visit. The one place they leave memory is the PDF report (report.ts),
-// at the group's request, where they are marked as TomTom's.
+// This module only holds them in memory. The server keeps each answer for 30 days (server/traffic.mjs, keptOnDisk); the CSV files
+// and the browser's storage never do. The PDF report (report.ts) prints them, marked as TomTom's, at the group's request.
 const m = new Map<string, Rush>(), subs = new Set<() => void>()
 let ver = 0
 

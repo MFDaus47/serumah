@@ -74,14 +74,15 @@ export function useAutomation() {
             const c: Commute = { minutes: Math.round(r.seconds / 60), distKm: r.meters / 1000, walkM: job.m === 'walking' ? r.meters : undefined, sig: job.sg, source: 'routing', updatedAt: new Date().toISOString() }
             set((x) => ({ commutes: { ...x.commutes, [job.key]: c } }), true); await sleep(500); continue
           }
-          // Typical rush-hour time from TomTom. Kept in memory only (their terms forbid storing it), so each visit asks again.
+          // Typical rush-hour time from TomTom. The server keeps each answer for 30 days, so after the first visit these come back quickly.
           const tj = trafficStop ? undefined : s.properties.filter((p) => p.status !== 'Rejected' && p.lat != null).flatMap((p) => live.filter((w) => w.lat != null).map((w) => ({ p, w, key: ckey(p.id, w.id, 'driving') })))
             .find((j) => { const c = s.commutes[j.key]; return c && c.source !== 'manual' && !getRush(j.key, c.sig) && !failed.has('t|' + rushKey(j.key, c.sig)) })
           if (tj) {
             const c = s.commutes[tj.key]; cur = 't|' + rushKey(tj.key, c.sig); setStatus(`Rush-hour time ${tj.p.name} → ${tj.w.name}…`)
             try {
-              putRush(tj.key, c.sig, await api.traffic({ lat: tj.p.lat!, lng: tj.p.lng! }, { lat: tj.w.lat!, lng: tj.w.lng! }))
-              await sleep(300)
+              const r = await api.traffic({ lat: tj.p.lat!, lng: tj.p.lng! }, { lat: tj.w.lat!, lng: tj.w.lng! })
+              putRush(tj.key, c.sig, r)
+              if (!r.cached) await sleep(300) // the pause is for TomTom; a kept answer never reached it
             } catch (e) {
               if (e instanceof NoServer) trafficStop = { code: 'off', msg: '' } // running without the server: nothing to ask
               else if (e instanceof TrafficOff) trafficStop = { code: e.code, msg: e.message }

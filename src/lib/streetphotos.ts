@@ -1,5 +1,5 @@
 /** A street photo found near a listing (Mapillary, through the server). `m` is how far from the spot the camera stood. */
-export interface StreetPhoto { id: string; thumb: string; m: number; by: string; year?: number }
+export interface StreetPhoto { id: string; thumb: string; m: number; by: string; year?: number; pano?: boolean }
 
 export const imagePage = (id: string) => `https://www.mapillary.com/app/?pKey=${id}`
 
