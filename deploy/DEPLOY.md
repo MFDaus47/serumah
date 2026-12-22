@@ -42,7 +42,9 @@ can't type one. The forced command is what limits this key.
 ssh-keygen -t ed25519 -C serumah-ci-deploy -f "$HOME\.ssh\serumah_ci_deploy"
 ```
 
-**2. Server (after this PR is merged).** Pulls the new files, installs the script, adds the key, prints the known_hosts line.
+**2. Set up the server, from PowerShell on your PC (not from an SSH session).** `ssh root@<server ip> "..."` runs
+the quoted part on the server: it pulls the new files, installs the script, adds the key and prints the known_hosts line.
+If your prompt shows `root@...`, you are already on the server: type `exit` first.
 
 ```powershell
 $pub = (Get-Content "$HOME\.ssh\serumah_ci_deploy.pub" -Raw).Trim()
