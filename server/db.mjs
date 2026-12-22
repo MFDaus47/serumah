@@ -12,6 +12,7 @@ export const TABLES = {
     ['utilitiesIncluded', 'b'], ['internetIncluded', 'b'], ['utilities', 'N'], ['internet', 'N'],
     ['depositSecurity', 'n'], ['depositAdvance', 'n'], ['depositUtility', 'n'], ['otherCharges', 'n'], ['minTenancy', 'n'], ['available', 's'],
     ['photos', 'j'], ['notes', 's'], ['status', 's'], ['favourite', 'b'], ['contacted', 'b'], ['viewed', 'b'], ['demo', 'b'], ['updatedAt', 's'],
+    ['links', 'j'], ['depositsExact', 'b'], ['street', 'o'], ['streetCredit', 'o'], ['streetSig', 'o'],
   ],
 }
 const META_KEYS = ['settings', 'scenarios', 'commutes', 'walk']

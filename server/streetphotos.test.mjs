@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createApp } from './index.mjs'
-import { streetPhotoFile, streetPhotos } from './streetphotos.mjs'
+import { bestStreetPhoto, streetPhotoFile, streetPhotos } from './streetphotos.mjs'
 
 // The spot being looked at. A camera "m metres south" looking north (heading 0) is looking straight at it.
 const AT = { lat: 3.15, lng: 101.65 }
@@ -96,6 +96,53 @@ describe('streetPhotos (Mapillary photos around a spot)', () => {
   })
 })
 
+describe('bestStreetPhoto (the one that shows the building best)', () => {
+  // A detection's outline the way Mapillary sends it: a one-layer Mapbox vector tile, base64. Here a rectangle, in shares of the picture.
+  const bytes = (...xs) => xs.flat()
+  const varint = (n) => { const out = []; do { out.push(n > 127 ? (n % 128) | 128 : n); n = Math.floor(n / 128) } while (n); return out }
+  const field = (no, body) => bytes(varint(no * 8 + 2), varint(body.length), body), zig = (n) => varint(n < 0 ? -n * 2 - 1 : n * 2)
+  const box = (x0, y0, x1, y1) => {
+    const [a, b, c, d] = [x0, y0, x1, y1].map((v) => Math.round(v * 4096))
+    const cmds = bytes(varint(9), zig(a), zig(b), varint(8 * 3 + 2), zig(c - a), zig(0), zig(0), zig(d - b), zig(a - c), zig(0), varint(15))
+    return Buffer.from(field(3, bytes(field(1, [109]), field(2, bytes([24, 3], field(4, cmds))), varint(5 * 8), varint(4096)))).toString('base64')
+  }
+  const building = (...b) => ({ value: 'construction--structure--building', geometry: box(...b) }), sky = { value: 'nature--sky', geometry: box(0, 0, 1, 0.2) }
+  const at = (s, e) => ({ computed_geometry: { type: 'Point', coordinates: [AT.lng + e / 111150, AT.lat - s / 111320] } })
+  /** photos: { id: [quality, detections] }, each its own view of the spot. */
+  const world = (photos, extra = {}) => {
+    const recs = Object.entries(photos).map(([id, [quality_score]], i) => rec(id, 0, 0, { ...at(25, -40 + i * 15), quality_score, ...extra[id] })), list = graph(...recs), seen = []
+    return { seen, fetchImpl: async (link, init) => {
+      const u = new URL(link), id = u.pathname.match(/^\/(\d+)\/detections$/)?.[1]; seen.push(u.pathname)
+      if (!id) return list(link, init)
+      const d = photos[id][1]; return d ? new Response(JSON.stringify({ data: d })) : new Response('{}', { status: 500 })
+    } }
+  }
+  const best = (w) => bestStreetPhoto({ token: 't', ...AT, fetchImpl: w.fetchImpl })
+
+  it('takes the picture with the most building in the middle, weighed by Mapillary’s quality score', async () => {
+    const r = await best(world({ 11: [0.6, [building(0, 0.3, 0.3, 0.8), sky]], 12: [0.6, [building(0.2, 0.2, 0.9, 0.9), sky]], 13: [0.35, [building(0.2, 0.2, 0.95, 0.95), sky]] }))
+    expect(r).toMatchObject({ id: '12', by: 'amy', thumb: 'https://cdn.test/12.jpg' })
+  })
+  it('counts overlapping outlines once', async () => {
+    const half = building(0.3, 0.3, 0.6, 0.8)
+    expect((await best(world({ 11: [0.6, [half, half, half, sky]], 12: [0.6, [building(0.2, 0.2, 0.9, 0.9), sky]] }))).id).toBe('12')
+  })
+  it('refuses poor pictures, train tracks, indoors (no sky), 360 ones, and streets with hardly any building', async () => {
+    const big = building(0.1, 0.1, 0.9, 0.9)
+    const w = world({ 11: [0.13, [big, sky]], 12: [0.6, [big, sky, { value: 'construction--flat--rail-track', geometry: box(0.4, 0.8, 0.6, 1) }]], 13: [0.6, [big]], 14: [0.6, [big, sky]], 15: [0.6, [building(0, 0, 0.2, 0.2), sky]] }, { 14: { is_pano: true } })
+    expect(await best(w)).toBeNull()
+    expect(w.seen.filter((p) => /detections/.test(p)).sort()).toEqual(['/12/detections', '/13/detections', '/15/detections']) // the poor and the 360 ones are not even looked at
+  })
+  it('one picture that cannot be rated does not spoil the rest; when none can, it passes the failure on instead of saying "none"', async () => {
+    expect((await best(world({ 11: [0.6, null], 12: [0.6, [building(0.2, 0.2, 0.9, 0.9), sky]] }))).id).toBe('12')
+    await expect(best(world({ 11: [0.6, null] }))).rejects.toMatchObject({ status: 500 })
+    expect(await best(world({}))).toBeNull()
+  })
+  it('reads nothing from an outline it does not understand', async () => {
+    expect(await best(world({ 11: [0.6, [{ value: 'construction--structure--building', geometry: 'AAAA' }, { value: 'construction--structure--building' }, sky]] }))).toBeNull()
+  })
+})
+
 describe('streetPhotoFile (one picture, to save with a listing)', () => {
   const jpeg = [0xff, 0xd8, 0xff, 1, 2]
   const picture = (bytes = jpeg, type = 'image/jpeg') => new Response(Buffer.from(bytes), { headers: { 'content-type': type } })
@@ -131,6 +178,7 @@ describe('street photo routes', () => {
 
     const on = await mk(dir, { mapillaryToken: 'SECRET-TOKEN', mapillaryFetch: graph(rec('1002', 25, 0)) })
     const ok = await post(on, 'streetphotos', AT); expect(ok.status).toBe(200); expect((await ok.json()).results.map((x) => x.id)).toEqual(['1002'])
+    const one = await post(on, 'streetphotos', { ...AT, best: true }); expect(one.status).toBe(200); expect((await one.json()).results).toEqual([]) // nothing rated good enough
     for (const b of [{}, { lat: '3', lng: 101 }, { lat: 91, lng: 0 }, { lat: 3, lng: 181 }]) expect((await post(on, 'streetphotos', b)).status).toBe(400)
     for (const b of [{}, { id: 12345 }, { id: '12a' }, { id: '1'.repeat(40) }]) expect((await post(on, 'streetphoto', b)).status).toBe(400)
     let last; for (let i = 0; i < 32; i++) last = await post(on, 'streetphotos', AT)

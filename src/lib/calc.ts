@@ -118,10 +118,19 @@ export interface Cost {
   rent: number; utilities: number; internet: number; household: number; perTenant: number
   /** What one person pays of the rent, utilities and internet on their own (they add up to perTenant). */
   rentEach: number; utilitiesEach: number; internetEach: number
-  remaining: number; months: number; total: number; moveIn: number; moveInPerTenant: number; count: number
+  remaining: number; months: number; total: number; moveIn: number; moveInPerTenant: number; moveInEstimated: boolean; count: number
 }
 /** What one person pays of an amount quoted for the place: an equal share, or all of it for a private room (which is quoted per tenant). */
 export const shareOf = (p: Property, count: number, amount: number) => (p.arrangement === 'room' ? amount : amount / count)
+/** What is paid up front. A blank amount is estimated from the rent the usual Malaysian way: 2 months security, 1 month in advance,
+ *  half a month for utilities. It is a custom, not a law, so anything typed wins, and `depositsExact` says the blanks are RM0. */
+export function depositsOf(p: Property): { label: string; amount: number; estimated: boolean }[] {
+  const line = (label: string, typed: number, months: number) => {
+    const estimated = !typed && !p.depositsExact && p.rent > 0 && months > 0
+    return { label, amount: estimated ? p.rent * months : typed, estimated }
+  }
+  return [line('Security deposit', p.depositSecurity, 2), line('Advance rental', p.depositAdvance, 1), line('Utility deposit', p.depositUtility, 0.5), line('Other one-off charges', p.otherCharges, 0)]
+}
 /** Equal split of whole-unit costs. A 'room' listing is priced per tenant (not divided). */
 export function costOf(p: Property, s: Settings, count: number): Cost {
   const utilities = p.utilitiesIncluded ? 0 : p.utilities ?? s.utilities
@@ -131,13 +140,13 @@ export function costOf(p: Property, s: Settings, count: number): Cost {
   const perTenant = shareOf(p, count, household)
   const start = p.available && p.available > s.start ? p.available : s.start
   const months = monthsBetween(start, s.end)
-  const moveInUnit = p.depositSecurity + p.depositAdvance + p.depositUtility + p.otherCharges
+  const upFront = depositsOf(p), moveInUnit = upFront.reduce((a, d) => a + d.amount, 0)
   const moveIn = room ? moveInUnit * count : moveInUnit
   return {
     rent: p.rent, utilities, internet, household: room ? household * count : household, perTenant,
     rentEach: shareOf(p, count, p.rent), utilitiesEach: shareOf(p, count, utilities), internetEach: shareOf(p, count, internet),
     remaining: s.allowance - perTenant, months, total: perTenant * months, moveIn,
-    moveInPerTenant: shareOf(p, count, moveInUnit), count,
+    moveInPerTenant: shareOf(p, count, moveInUnit), moveInEstimated: upFront.some((d) => d.estimated), count,
   }
 }
 

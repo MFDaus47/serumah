@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useApp, uid } from '../store'
 import { Count, Empty, Field, Num, Title } from '../ui'
-import { costOf, headcount, monthsBetween, rm, rm0, shareOf } from '../lib/calc'
+import { costOf, depositsOf, headcount, monthsBetween, rm, rm0, shareOf } from '../lib/calc'
 import { comparePicks } from '../lib/progress'
 import { DataTools } from '../DataTools'
 
@@ -57,10 +57,11 @@ export default function Budget() {
                   <Line k="Left from allowance" each={rm(A.remaining)} bold bad={A.remaining < 0} gap />
                   <Line k={`Over ${A.months.toFixed(1)} months`} all={rm(A.total * n)} each={rm(A.total)} />
                   <tr><th scope="colgroup" colSpan={3} className="pb-1 pt-4 text-left text-xs font-medium text-ink/50">To pay when you move in</th></tr>
-                  {([['Security deposit', prop.depositSecurity], ['Advance rental', prop.depositAdvance], ['Utility deposit', prop.depositUtility], ['Other one-off charges', prop.otherCharges]] as [string, number][]).filter(([, v]) => v).map(([k, v]) => <Line key={k} k={k} all={rm0(shareOf(prop, n, v) * n)} each={rm0(shareOf(prop, n, v))} />)}
+                  {depositsOf(prop).filter((d) => d.amount).map((d) => <Line key={d.label} k={d.estimated ? `${d.label} (estimate)` : d.label} all={rm0(shareOf(prop, n, d.amount) * n)} each={rm0(shareOf(prop, n, d.amount))} />)}
                   <Line k="Total move-in" all={rm(A.moveIn)} each={rm(A.moveInPerTenant)} bold />
                 </tbody>
               </table>
+              {A.moveInEstimated && <p className="mt-2 text-xs text-ink/50">Estimates use the usual 2 months’ deposit, 1 month’s rent in advance and half a month for utilities. It is a custom, not a rule, so ask. Type the real amounts in the listing.</p>}
               {prop.arrangement === 'room' && <p className="mt-2 text-xs text-ink/50">A private room is priced for one person, so nothing is divided.</p>}
               {A.months < prop.minTenancy && <div className="mt-2 rounded-xl bg-amber-50 p-2 text-amber-800">⚠ Your stay of {A.months.toFixed(1)} months is shorter than the {prop.minTenancy}-month minimum tenancy.</div>}
             </div>

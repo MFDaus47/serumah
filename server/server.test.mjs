@@ -10,7 +10,7 @@ import { TABLES } from './db.mjs'
 const state = () => ({
   tenants: [{ id: 't1', name: 'Sam, "the" one', status: 'Likely', workplaceId: '', notes: 'line1\nline2' }],
   workplaces: [{ id: 'w1', name: 'HQ', company: '', address: 'KL', lat: 3.1, lng: 101.6, description: '', hours: '', active: true, color: '#fff' }],
-  properties: [{ id: 'p1', name: '=HYPERLINK("http://x")', address: '', area: 'Bangsar', rent: 1400, facilities: ['Pool', 'Gym, big'], photos: [], lat: 3.12, lng: 101.67, favourite: true, utilitiesIncluded: false, demo: false }],
+  properties: [{ id: 'p1', name: '=HYPERLINK("http://x")', address: '', area: 'Bangsar', rent: 1400, facilities: ['Pool', 'Gym, big'], photos: [], links: ['https://a.com/x', 'https://b.com/y'], depositsExact: true, street: 'data:image/jpeg;base64,AA', streetCredit: 'Photo: amy', streetSig: '3.12000,101.67000', lat: 3.12, lng: 101.67, favourite: true, utilitiesIncluded: false, demo: false }],
   settings: { allowance: 1200, headcount: null }, scenarios: [], commutes: { 'p1|w1|driving': { minutes: 9 } }, walk: {},
 })
 
@@ -80,6 +80,7 @@ describe('server', () => {
     expect(got.state.tenants[0]).toEqual(state().tenants[0])
     expect(got.state.properties[0].name).toBe('=HYPERLINK("http://x")')
     expect(got.state.properties[0].facilities).toEqual(['Pool', 'Gym, big'])
+    expect(got.state.properties[0]).toMatchObject({ links: ['https://a.com/x', 'https://b.com/y'], depositsExact: true, street: 'data:image/jpeg;base64,AA', streetCredit: 'Photo: amy', streetSig: '3.12000,101.67000' })
     expect(got.state.commutes['p1|w1|driving'].minutes).toBe(9)
     expect(readFileSync(join(dir, 'db', 'properties.csv'), 'utf8')).toContain("'=HYPERLINK")
   })

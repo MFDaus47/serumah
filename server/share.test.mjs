@@ -33,6 +33,12 @@ describe('share page', () => {
     expect(h).not.toContain('javascript:'); expect(h).not.toContain('insecure.example'); expect(h).not.toContain('text/html')
     expect(h).toContain('data:image/jpeg;base64,/9j/4AAQ'); expect(h).toContain('https://cdn.example/a.jpg')
   })
+  it('shows every link and the street photo, but never an estimated deposit', () => {
+    const h = renderShare(listing({ links: ['https://www.mudah.my/a.htm', 'javascript:alert(1)'], photos: ['https://cdn.example/room.jpg'], street: 'data:image/jpeg;base64,/9j/4AAQ', streetCredit: 'Photo: amy on Mapillary', depositUtility: 0 }))
+    expect(h).toContain('href="https://www.propertyguru.com.my/property-listing/x-1"'); expect(h).toContain('href="https://www.mudah.my/a.htm"'); expect(h).not.toContain('javascript:')
+    expect(h.indexOf('room.jpg')).toBeLessThan(h.indexOf('data:image/jpeg')) // room photos first
+    expect(h).toContain('href="https://www.mapillary.com"'); expect(h).not.toContain('Utility deposit')
+  })
   it('credits Mapillary when the notes say a photo came from there, without showing the notes', () => {
     const photos = ['data:image/jpeg;base64,/9j/4AAQ']
     const h = renderShare(listing({ photos, notes: 'Quiet street.\nPhoto: amy on Mapillary (CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=1002' }))

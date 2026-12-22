@@ -64,6 +64,13 @@ details.card > summary::after { content: ""; position: absolute; right: 4px; top
 details.card[open] > summary::after { transform: rotate(-135deg); top: 10px; }
 
 /* Map: getting started (src/map/StartList.tsx) */
+.fold { border-radius: 16px; background: #14204a08; }
+.fold summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .5rem; cursor: pointer; padding: .65rem .85rem; font-size: .875rem; list-style: none; border-radius: 16px; }
+.fold summary::-webkit-details-marker { display: none; }
+.fold summary::after { content: ""; align-self: center; margin-left: auto; width: 7px; height: 7px; border: solid #14204a80; border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .15s; }
+.fold[open] summary::after { transform: rotate(225deg); }
+.fold summary:focus-visible { outline: 2px solid var(--color-signal); outline-offset: 2px; }
+.fold summary > span { color: #14204a99; }
 .start { border-radius: 20px; background: linear-gradient(135deg, #eef1ff, #e8f6ff); padding: 12px 14px; box-shadow: 0 0 0 1px #3c5ac81f; }
 .start ol { margin-top: 6px; display: grid; gap: 2px; }
 .start li { display: flex; align-items: center; gap: 10px; font-size: .875rem; min-height: 32px; }

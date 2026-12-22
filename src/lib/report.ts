@@ -3,7 +3,9 @@
 // Only numbers the app already has are used. The rush-hour car times (TomTom) are read from the app's memory, so they appear only when they
 // have arrived this visit. This file is the one place they are written out, and it says where they came from.
 import { around, CATS, type Snapshot } from './neighbourhood'
-import { ckey, costOf, driveTone, headcount, metres, rm0, safeUrl, shareOf } from './calc'
+import { ckey, costOf, depositsOf, driveTone, headcount, metres, rm0, shareOf } from './calc'
+import { linksOf, siteName } from './links'
+import { creditParts, photosOf } from './streetphotos'
 import { KINDS, TAG } from './geo'
 import { typicalMin } from './rush'
 import { hex } from './journey'
@@ -25,7 +27,7 @@ export function buildReport(p: Property, st: AppState, snap?: Snapshot, now = ne
   const n = headcount(st.tenants, st.settings), c = costOf(p, st.settings, n), s = st.settings
   const has = p.lat != null && p.lng != null, room = p.arrangement === 'room'
   const trips = tripsOf(p, st), jpegArt = art && jpegOf(art.jpeg), real = art && jpegArt ? { jpeg: jpegArt, view: art.view, roads: art.roads } : undefined
-  const link = safeUrl(p.url), photo = (p.photos ?? []).map((v) => jpegOf(v)).find(Boolean)
+  const links = linksOf(p), photo = photosOf(p).map((v) => jpegOf(v)).find(Boolean)
   const ratio = s.allowance > 0 ? c.perTenant / s.allowance : undefined, name = p.name || 'Listing'
   const doc = new Doc(`${name} · Serumah report`, now)
   let pg = doc.page(), y = 0
@@ -40,17 +42,24 @@ export function buildReport(p: Property, st: AppState, snap?: Snapshot, now = ne
     const title = wrapText(name, 22, true, tw), t = title.slice(0, 2)
     if (title.length > 2) t[1] = fitText(`${t[1]} ${title.slice(2).join(' ')}`, 22, true, tw)
     const sub = wrapText([p.address, p.area].filter(Boolean).join(' · '), 10, false, tw).slice(0, 2)
-    return { t, sub, tw, h: Math.max(116, 62 + (t.length - 1) * 26 + 19 + sub.length * 13 + (link ? 38 : 20)) }
+    return { t, sub, tw, h: Math.max(116, 62 + (t.length - 1) * 26 + 19 + sub.length * 13 + (links.length ? 38 : 20)) }
   })()
   pg.rect(0, 0, PAGE.w, head.h, { fill: BRAND })
   if (photo) pg.image(photo, PAGE.w - 190, 0, 190, head.h)
+  if (photo && p.streetCredit && !p.photos.some((v) => jpegOf(v))) { // the automatic street photo: its licence asks for the credit
+    const { text, href } = creditParts(p.streetCredit)
+    pg.rect(PAGE.w - 190, head.h - 12, 190, 12, { fill: '#14204a' }); pg.text(fitText(text, 6.5, false, 182), PAGE.w - 186, head.h - 3.7, { size: 6.5, color: '#ffffff' })
+    if (href) pg.link(PAGE.w - 190, head.h - 12, 190, 12, href)
+  }
   pg.text('Serumah', M, 34, { size: 10, bold: true, color: '#ffffff' }); pg.text('Listing report', M + textWidth('Serumah', 10, true) + 7, 34, { size: 10, color: '#c9ceff' })
   head.t.forEach((l, i) => pg.text(l, M, 62 + i * 26, { size: 22, bold: true, color: '#ffffff' }))
   let hy = 62 + (head.t.length - 1) * 26 + 19
   head.sub.forEach((l) => { pg.text(l, M, hy, { size: 10, color: '#dfe2ff' }); hy += 13 })
-  if (link) {
-    const w = textWidth('View the original listing', 9, true)
-    pg.text('View the original listing', M, hy + 9, { size: 9, bold: true, color: '#ffffff' }); pg.line(M, hy + 11.5, M + w, hy + 11.5, '#ffffff', 0.7); pg.link(M, hy - 2, w, 16, link)
+  let linkX = M
+  for (const l of links) {
+    const label = links.length > 1 ? siteName(l) : 'View the original listing', w = textWidth(label, 9, true)
+    if (linkX + w > M + head.tw) break // one row only
+    pg.text(label, linkX, hy + 9, { size: 9, bold: true, color: '#ffffff' }); pg.line(linkX, hy + 11.5, linkX + w, hy + 11.5, '#ffffff', 0.7); pg.link(linkX, hy - 2, w, 16, l); linkX += w + 14
   }
   y = head.h + 14
 
@@ -81,7 +90,7 @@ export function buildReport(p: Property, st: AppState, snap?: Snapshot, now = ne
   const tw = (CW - 30) / 4, left = ratio == null ? undefined : c.remaining
   const tiles: [string, string, string, string?][] = [
     ['A month, each', rm0(c.perTenant), ratio == null ? 'No allowance set' : `${Math.round(ratio * 100)}% of allowance`, ratio == null ? undefined : tone(ratio)],
-    ['Move-in, each', rm0(c.moveInPerTenant), c.moveInPerTenant > 0 ? 'deposits and advance' : 'none listed'],
+    ['Move-in, each', rm0(c.moveInPerTenant), c.moveInEstimated ? 'estimated deposits' : c.moveInPerTenant > 0 ? 'deposits and advance' : 'none listed'],
     ['Whole stay, each', rm0(c.total), `${c.months.toFixed(1)} months`],
     ['Left of allowance', left == null ? '—' : rm0(left), left == null ? 'set one under Costs' : 'each, a month', left != null && left < 0 ? RED : undefined],
   ]
@@ -119,8 +128,7 @@ export function buildReport(p: Property, st: AppState, snap?: Snapshot, now = ne
     pg.rect(M, y + 14, CW, 9, { fill: RULE, r: 4.5 }); pg.rect(M, y + 14, Math.max(9, CW * Math.min(1, ratio)), 9, { fill: tone(ratio), r: 4.5 })
     y += 40
   }
-  const deposits: [string, number, string][] = [['Security deposit', p.depositSecurity, BRAND], ['Advance rental', p.depositAdvance, '#7a82e0'], ['Utility deposit', p.depositUtility, TEAL], ['Other charges', p.otherCharges, GOLD]]
-  const dep = deposits.filter(([, v]) => v > 0).map(([l, v, col]) => ({ l, each: shareOf(p, n, v), col }))
+  const dep = depositsOf(p).map((d, i) => ({ l: d.label + (d.estimated ? ' (estimate)' : ''), each: shareOf(p, n, d.amount), col: [BRAND, '#7a82e0', TEAL, GOLD][i] })).filter((d) => d.each > 0)
   pg.text('Move-in, each', M, y + 8, { size: 9, bold: true }); pg.text(rm0(c.moveInPerTenant), M + CW, y + 8, { size: 9, bold: true, align: 'right' })
   if (!dep.length) { pg.text('No deposits or advance listed.', M, y + 24, { size: 8.5, color: MUTED }); y += 46 }
   else {

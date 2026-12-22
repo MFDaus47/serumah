@@ -180,6 +180,19 @@ describe('buildReport (the listing report, as a PDF)', () => {
     const t = latin1(buildReport(p, s))
     expect(t).toContain('Place the pin'); expect(t).not.toContain('Around here')
   })
+  it('links every site the listing is on, and labels estimated deposits', () => {
+    const s = st(), p = { ...s.properties.find((x) => x.arrangement === 'whole')!, depositSecurity: 0, depositAdvance: 0, depositUtility: 0, url: 'https://www.mudah.my/a.htm', links: ['https://www.ibilik.my/b'] }
+    const t = latin1(buildReport(p, s))
+    expect(t).toContain('/URI (https://www.mudah.my/a.htm)'); expect(t).toContain('/URI (https://www.ibilik.my/b)')
+    expect(t).toContain('(Mudah) Tj'); expect(t).toContain('(iBilik) Tj')
+    expect(t).toContain('(estimated deposits) Tj'); expect(t).toContain('Security deposit \\(estimate\\)')
+  })
+  it('credits the street photo when that is the picture shown, and only then', () => {
+    const s = st(), p = { ...s.properties[0], url: '', photos: [], street: jpeg, streetCredit: 'Photo: amy on Mapillary (CC BY-SA 4.0) https://www.mapillary.com/app/?pKey=12' }
+    const t = latin1(buildReport(p, s))
+    expect(t).toContain('/Filter /DCTDecode'); expect(t).toContain('Street photo: amy on Mapillary \\(CC BY-SA 4.0\\)'); expect(t).toContain('/URI (https://www.mapillary.com/app/?pKey=12)')
+    expect(latin1(buildReport({ ...p, photos: [jpeg] }, s))).not.toContain('Mapillary')
+  })
   it('says a private room is not divided, and which costs the listing includes', () => {
     const s = st(), p = { ...s.properties[0], arrangement: 'room' as const, utilitiesIncluded: true }
     const t = latin1(buildReport(p, s))

@@ -1,4 +1,4 @@
-import type { Furnishing, Saved } from '../types'
+import type { Furnishing, Property, Saved } from '../types'
 import type { Rush } from './rush'
 import type { Range } from './carareas'
 import type { Place } from './places'
@@ -29,8 +29,8 @@ async function call(path: string, init: RequestInit = {}) {
   return r
 }
 
-/** What the server could read from a listing page. Only the keys it found are present. */
-export interface PreviewFields {
+/** What could be read from a listing page or a pasted text. Only the keys that were found are present. */
+export interface PreviewFields extends Partial<Pick<Property, 'links' | 'photos' | 'arrangement' | 'depositSecurity' | 'depositAdvance' | 'depositUtility' | 'depositsExact' | 'minTenancy' | 'available' | 'utilitiesIncluded' | 'internetIncluded'>> {
   url?: string; platform?: string; name?: string; rent?: number; bedrooms?: number; bathrooms?: number
   address?: string; lat?: number; lng?: number; type?: string; furnishing?: Furnishing; facilities?: string[]; photo?: string
 }
@@ -84,9 +84,9 @@ export const api = {
     if (!r.ok) throw new Error(j.error ?? 'Could not search')
     return (j.results as { lat: number; lng: number; label: string }[]).map((x) => ({ ...x, from: 'tomtom' as const }))
   },
-  /** Street photos looking at a spot (Mapillary, through the server). Nothing is kept on the server. */
-  async streetPhotos(lat: number, lng: number): Promise<StreetPhoto[]> {
-    const r = await call('/streetphotos', { method: 'POST', body: JSON.stringify({ lat, lng }) }), j = await body(r)
+  /** Street photos looking at a spot (Mapillary, through the server). Nothing is kept on the server. `best`: only the one that shows the building best, or none. */
+  async streetPhotos(lat: number, lng: number, best = false): Promise<StreetPhoto[]> {
+    const r = await call('/streetphotos', { method: 'POST', body: JSON.stringify({ lat, lng, best }) }), j = await body(r)
     if (j.off) throw Object.assign(new TrafficOff('Street photos need a Mapillary token on the server'), { code: 'off' })
     if (r.status === 503) throw Object.assign(new TrafficOff(j.error), { code: j.code as string })
     if (!r.ok) throw new Error(j.error ?? 'Could not look for street photos')

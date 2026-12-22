@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { costOf, haversine, liveWorkplaces, monthsBetween, nearestStations, safeUrl, shareOf, trainRoute } from './calc'
+import { costOf, depositsOf, haversine, liveWorkplaces, monthsBetween, nearestStations, safeUrl, shareOf, trainRoute } from './calc'
 import { areaName, parseCoords } from './geo'
 import { queries } from './auto'
 import { defaultSettings } from './seed'
@@ -85,5 +85,30 @@ describe('liveWorkplaces', () => {
   it('follows the statuses ticked as participating', () => {
     const s = { ...defaultSettings, pool: ['Unlikely' as const] }
     expect(liveWorkplaces([w('a')], [t('a', 'Confirmed')], s)).toHaveLength(0)
+  })
+})
+
+describe('deposits', () => {
+  const none = { ...p, depositSecurity: 0, depositAdvance: 0, depositUtility: 0 } as Property
+  it('estimates blank deposits from the rent: 2 months, 1 month in advance and half a month for utilities', () => {
+    expect(depositsOf(none)).toEqual([
+      { label: 'Security deposit', amount: 3000, estimated: true }, { label: 'Advance rental', amount: 1500, estimated: true },
+      { label: 'Utility deposit', amount: 750, estimated: true }, { label: 'Other one-off charges', amount: 0, estimated: false }])
+    const c = costOf(none, defaultSettings, 5)
+    expect(c.moveIn).toBe(5250); expect(c.moveInPerTenant).toBe(1050); expect(c.moveInEstimated).toBe(true)
+  })
+  it('keeps a typed amount and estimates only the ones left blank', () => {
+    expect(depositsOf({ ...none, depositSecurity: 1500 }).map((d) => [d.amount, d.estimated])).toEqual([[1500, false], [1500, true], [750, true], [0, false]])
+    expect(costOf(p, defaultSettings, 5).moveInEstimated).toBe(false)
+  })
+  it('counts blanks as RM0 when told they are exact, and never estimates without a rent', () => {
+    expect(costOf({ ...none, depositsExact: true }, defaultSettings, 5)).toMatchObject({ moveIn: 0, moveInEstimated: false })
+    expect(costOf({ ...none, rent: 0 }, defaultSettings, 5)).toMatchObject({ moveIn: 0, moveInEstimated: false })
+  })
+  it('a dearer place with blank deposits no longer looks cheaper to move into', () => {
+    expect(costOf({ ...none, rent: 2500 }, defaultSettings, 5).moveInPerTenant).toBeGreaterThan(costOf(p, defaultSettings, 5).moveInPerTenant)
+  })
+  it('a private room pays its own deposits', () => {
+    expect(costOf({ ...none, arrangement: 'room', rent: 800 }, defaultSettings, 5).moveInPerTenant).toBe(2800)
   })
 })

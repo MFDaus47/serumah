@@ -11,7 +11,7 @@ import { shortLabel, type Place } from '../lib/places'
 import { Count, FitLine, Switch, Tags } from '../ui'
 import { bestFirst, fitsOf } from '../lib/fit'
 import { alongMap } from '../lib/along'
-import { ckey, costOf, driveTone, haversine, headcount, liveWorkplaces, metres, mins, nearestStations, rm0, safeUrl, trainRoute, type TrainRoute } from '../lib/calc'
+import { ckey, costOf, driveTone, haversine, headcount, liveWorkplaces, metres, mins, nearestStations, rm0, trainRoute, type TrainRoute } from '../lib/calc'
 import { KINDS, LINE_KIND, TAG, route } from '../lib/geo'
 import { routeFrame } from '../lib/frame'
 import { neighbour } from '../lib/swipe'
@@ -30,6 +30,8 @@ import { StartList } from '../map/StartList'
 import { STAGE, TRACK, rejectedLast, stage } from '../lib/progress'
 import { facts, streetViewUrl } from '../lib/glance'
 import { Gallery, Thumb } from '../map/Photos'
+import { linksOf, siteName } from '../lib/links'
+import { photosOf } from '../lib/streetphotos'
 import { BestCard, BestKey, type BestWay } from '../map/BestAreas'
 import { SearchBox } from '../map/SearchBox'
 import { planCar } from '../lib/carareas'
@@ -339,7 +341,7 @@ export default function MapPage() {
       role="button" tabIndex={0} aria-pressed={sel === p.id} onKeyDown={(e) => e.key === 'Enter' && setSel(sel === p.id ? '' : p.id)}
       className={`rise group cursor-pointer rounded-2xl bg-white p-4 transition duration-200 ${sel === p.id ? 'scale-[1.015] shadow-lg ring-2 ring-signal' : hot === p.id ? '-translate-y-0.5 shadow-md ring-1 ring-signal/30' : 'shadow-sm'} ${p.status === 'Rejected' ? 'opacity-55' : ''}`}>
       <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 items-start gap-2.5">{layout !== 'split' && <Thumb key={p.photos[0]} src={p.photos[0]} />}<div className="min-w-0"><b className="block leading-tight">{p.demo &&<span className="mr-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800">DEMO</span>}{p.name}</b>
+        <div className="flex min-w-0 items-start gap-2.5">{layout !== 'split' && <Thumb key={photosOf(p)[0]} src={photosOf(p)[0]} />}<div className="min-w-0"><b className="block leading-tight">{p.demo &&<span className="mr-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800">DEMO</span>}{p.name}</b>
           <span className="text-xs text-ink/50">{p.status !== 'Considering' && <>{STAGE[p.status]} · </>}{rm0(p.rent)}/mo{p.arrangement === 'room' ? ' · room' : ''}{p.bedrooms ? ` · ${p.bedrooms} bed` : ''}</span></div></div>
         <div className="flex shrink-0 items-center gap-2">
           <div className="text-right leading-none"><div className="text-lg font-semibold tabular-nums">{rm0(per)}</div><div className="text-[10px] text-ink/45">per person</div></div>
@@ -552,7 +554,7 @@ function Details({ p, wps, st, leg, onClose, pane, onMove, pager, onStar, onStag
   useRush() // redraw when a rush-hour time arrives
   const { toast, sync } = useApp()
   const report = () => { toast('Making the report…'); downloadReport(p, st, sync === 'local').then(() => toast('Report saved as a PDF.'), () => toast('Could not make the report.', { tone: 'warn' })) }
-  const link = safeUrl(p.url)
+  const links = linksOf(p), photos = photosOf(p)
   const c = costOf(p, st.settings, headcount(st.tenants, st.settings)), chips = facts(p), done = TRACK.indexOf(p.status)
   const pagerEl = pager && pager.of > 1 && <div className="flex items-center gap-0.5 text-xs text-ink/55" role="group" aria-label="Other listings">
     <button className="btn !px-2.5 py-0.5" disabled={pager.n <= 1} onClick={() => pager.step(-1)} aria-label="Previous listing">‹</button>
@@ -563,19 +565,19 @@ function Details({ p, wps, st, leg, onClose, pane, onMove, pager, onStar, onStag
     <section aria-label={`Details for ${p.name || 'this listing'}`} style={{ '--dir': pager?.dir ?? 0 } as React.CSSProperties} onKeyDown={(e) => { if (pane && e.key === 'Escape') onClose() }}
       className={pane ? 'rise absolute inset-0 z-10 overflow-y-auto overscroll-contain rounded-3xl bg-white shadow-sm ring-1 ring-black/5' : 'swap overflow-hidden rounded-3xl bg-white shadow-sm ring-1 ring-black/5'}>
       {pane && <div className="sticky top-0 z-20 flex items-center gap-2 bg-white px-3 py-2"><button type="button" autoFocus className="btn py-0.5" onClick={onClose}>‹ All listings</button><span className="ml-auto">{pagerEl}</span></div>}
-      {p.photos.length > 0 && <Gallery photos={p.photos} name={p.name} />}
+      {photos.length > 0 && <Gallery photos={photos} name={p.name} credit={p.street && p.streetCredit} />}
       <div className="p-4">
         <div className="mb-3 flex items-start justify-between gap-2"><div className="min-w-0"><div className="font-semibold leading-tight">{p.name}</div><div className="text-xs text-ink/60">{p.area || p.address} · {rm0(p.rent)}/mo</div></div>
           {!pane && <div className="flex shrink-0 items-center gap-1.5">{pagerEl}<button className="btn shrink-0 py-0.5" onClick={onClose} aria-label="Close details">✕</button></div>}</div>
-        <div className="mb-3 grid grid-cols-2 gap-2">{tile(rm0(c.perTenant), p.arrangement === 'room' ? 'a month, own room' : `each a month, ${rm0(c.household)} in all`)}{c.moveInPerTenant > 0 && tile(rm0(c.moveInPerTenant), 'to move in, each')}</div>
+        <div className="mb-3 grid grid-cols-2 gap-2">{tile(rm0(c.perTenant), p.arrangement === 'room' ? 'a month, own room' : `each a month, ${rm0(c.household)} in all`)}{c.moveInPerTenant > 0 && tile(rm0(c.moveInPerTenant), c.moveInEstimated ? 'to move in, each (estimate)' : 'to move in, each')}</div>
         {chips.length > 0 && <div className="mb-3 flex flex-wrap gap-1.5">{chips.map((x) => <span key={x} className="rounded-full bg-black/5 px-2.5 py-0.5 text-xs">{x}</span>)}</div>}
-        {!p.photos.length && <div className="mb-3 text-xs text-ink/55">No photos yet. <a className="text-signal underline" href="#Listings">Add some on the Listings page</a>.</div>}
+        {!photos.length && <div className="mb-3 text-xs text-ink/55">No photos yet. <a className="text-signal underline" href="#Listings">Add some on the Listings page</a>.</div>}
         {p.status === 'Rejected'
           ? <div className="mb-3 flex items-center gap-2 text-sm text-ink/60">Rejected<button type="button" className="btn btn-quiet" onClick={() => onStage(p.contacted ? (p.viewed ? 'Viewed' : 'Contacted') : 'Considering')}>Bring back</button></div>
           : <div className="track mb-3" role="radiogroup" aria-label={`How far ${p.name} has got`}>{TRACK.map((s, k) => <button key={s} type="button" role="radio" aria-checked={s === p.status} data-done={k <= done || undefined} onClick={() => onStage(s)}>{STAGE[s]}</button>)}</div>}
         <div className="mb-3 flex flex-wrap gap-2">
           <button type="button" className="btn py-0.5" aria-pressed={p.favourite} onClick={onStar}>{p.favourite ? '★ Starred' : '☆ Star'}</button>
-          {onMove && <button className="btn py-0.5" onClick={onMove}>Move pin</button>}<button className="btn py-0.5" onClick={report}>Report</button>{link && <a className="btn py-0.5" href={link} target="_blank" rel="noreferrer">Listing ↗</a>}
+          {onMove && <button className="btn py-0.5" onClick={onMove}>Move pin</button>}<button className="btn py-0.5" onClick={report}>Report</button>{links.map((l) => <a key={l} className="btn py-0.5" href={l} target="_blank" rel="noreferrer">{links.length > 1 ? siteName(l) : 'Listing'} ↗</a>)}
           <a className="btn py-0.5" href={streetViewUrl(p.lat!, p.lng!)} target="_blank" rel="noreferrer">Street View ↗</a>
           {p.status !== 'Rejected' && <button type="button" className="btn btn-quiet ml-auto py-0.5" onClick={() => onStage('Rejected')}>Reject</button>}</div>
         <div className="space-y-3">
