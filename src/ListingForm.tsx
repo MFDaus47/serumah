@@ -6,7 +6,7 @@ import { costOf, depositsOf, headcount, metres, nearestStations, rm0 } from './l
 import { api, Locked, type PreviewFields } from './lib/api'
 import { reverseArea } from './lib/geo'
 import { findHome } from './lib/places'
-import { clipHtml, clipperCode, type Clip } from './lib/clip'
+import { clipHtml, clipperCode, withPlace, type Clip } from './lib/clip'
 import { cleanLink, linksOf, siteName, withLinks } from './lib/links'
 import { readListing } from './lib/listingtext'
 import { pastedImages } from './lib/paste'
@@ -94,8 +94,8 @@ export function ListingForm({ listing, clip, onClose, onSaved }: { listing?: Pro
     setNote({ tone: need.length ? 'warn' : 'good', text: `${filled.length ? `Filled in ${listWords(filled)}. Check them below.` : 'Nothing new in there: it is all filled in already.'}${need.length ? ` Still missing: ${listWords(need)}.` : ''}${extra}` })
   }
   /** Fill the form from pasted text (and its HTML, which carries a copied page's photos). */
-  const read = async (plain: string, html = '', from = '') => {
-    const f = readListing(plain, html), page = cleanLink(from)
+  const read = async (plain: string, html = '', handed?: Clip) => {
+    const found = readListing(plain, html), f = handed ? withPlace(found, handed) : found, from = handed?.url ?? '', page = cleanLink(from)
     if (page) { f.links = [...new Set([page, ...(f.links ?? [])])]; const site = siteName(page); if (!site.includes('.')) f.platform = site }
     if (!Object.keys(f).length) { setText(plain); return setNote({ tone: 'warn', text: 'Couldn’t find listing details in that. Try the whole page, or the agent’s message.' }) }
     setText('')
@@ -124,7 +124,7 @@ export function ListingForm({ listing, clip, onClose, onSaved }: { listing?: Pro
     if (!clip) return
     let live = true
     void (async () => {
-      await read(clip.text, clipHtml(clip), clip.url)
+      await read(clip.text, clipHtml(clip), clip)
       if (!clip.auto || missing().length || latest.current.lat == null) return
       const ok = await Promise.all(latest.current.photos.map(loads)) // the form drops photos its site will not lend; this closes too soon for that
       if (live) keep({ ...latest.current, photos: latest.current.photos.filter((_, i) => ok[i]) })
