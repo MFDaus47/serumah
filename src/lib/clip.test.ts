@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clipHtml, clipperCode, takeClip } from './clip'
+import { clipHtml, clipperCode, takeClip, withPlace } from './clip'
 import { readListing } from './listingtext'
 
 const hash = (o: object) => '#save=' + encodeURIComponent(JSON.stringify(o))
@@ -33,12 +33,43 @@ describe('clipperCode (the bookmark itself)', () => {
   it('is one line of working script that opens this app with the page’s details', () => {
     const code = clipperCode('https://home.test', 'k1'); expect(code.startsWith('javascript:')).toBe(true); expect(code).not.toMatch(/\n/)
     const opened: string[] = [], el = (tag: string, text = '') => ({ tagName: tag, innerText: text })
-    const doc = { title: 'Tab title', body: el('BODY', 'menu\nVista Condo\nRM 1,500 per month\n' + 'x'.repeat(50_000)), querySelector: (q: string) => (q === 'h1' ? el('H1', 'Vista Condo') : null),
+    const doc = { title: 'Tab title', querySelectorAll: () => [], body: el('BODY', 'menu\nVista Condo\nRM 1,500 per month\n' + 'x'.repeat(50_000)), querySelector: (q: string) => (q === 'h1' ? el('H1', 'Vista Condo') : null),
       images: [{ currentSrc: 'https://img.x.my/big.jpg', naturalWidth: 900, naturalHeight: 600 }, { currentSrc: 'https://img.x.my/icon.png', naturalWidth: 32, naturalHeight: 32 }] }
     new Function('document', 'location', 'window', 'open', decodeURIComponent(code.slice('javascript:'.length)))(doc, { href: 'https://www.mudah.my/x-1.htm' }, {}, (u: string) => { opened.push(u); return {} })
     expect(opened[0].startsWith('https://home.test/#save=')).toBe(true)
     const c = takeClip({ hash: opened[0].slice('https://home.test/'.length), search: '' }, 'k1')!
     expect(c).toMatchObject({ url: 'https://www.mudah.my/x-1.htm', title: 'Vista Condo', images: ['https://img.x.my/big.jpg'], auto: true })
     expect(c.text.startsWith('Vista Condo\nRM 1,500')).toBe(true); expect(c.text.length).toBeLessThanOrEqual(12_000) // the menus above the heading are left out
+  })
+})
+
+describe('the pin comes from the listing’s own data, not from whatever else the page shows you', () => {
+  const PG = 'https://www.propertyguru.com.my/property-listing/vista-for-rent-by-a-500000001'
+  // PropertyGuru shows a signed-in person their own saved places (usually work) above the listing's address.
+  const BODY = 'Vista Condo\nRM 1,500 /mo\n20 min to Office\n1, Jalan Kerja, 50470 Kuala Lumpur\nAddress\nBangsar South, Kuala Lumpur\n' + 'more\n'.repeat(60)
+  const own = { '@type': 'Apartment', '@id': PG + '#property', address: { streetAddress: 'Jalan Rumah 2, Bangsar South' }, geo: { latitude: 3.11, longitude: 101.66 } }
+  const run = (nodes: object[], href = PG, body = BODY) => {
+    const opened: string[] = []
+    const scripts = [{ textContent: '{bad' }, { textContent: JSON.stringify({ '@graph': [{ '@type': 'Organization', address: 'HQ' }, ...nodes] }) }]
+    const doc = { title: 'Tab', body: { innerText: body }, querySelector: () => ({ innerText: 'Vista Condo' }), querySelectorAll: () => scripts, images: [] }
+    new Function('document', 'location', 'open', decodeURIComponent(clipperCode('https://home.test', 'k').slice('javascript:'.length)))(doc, { href, pathname: new URL(href).pathname }, (u: string) => { opened.push(u); return {} })
+    const c = takeClip({ hash: opened[0].slice('https://home.test/'.length), search: '' }, 'k')!
+    return withPlace(readListing(c.text, clipHtml(c)), c)
+  }
+  it('takes the address and pin from the page’s structured data', () => {
+    expect(run([own])).toMatchObject({ address: 'Jalan Rumah 2, Bangsar South', lat: 3.11, lng: 101.66, rent: 1500 })
+  })
+  it('ignores data left over from the listing viewed before, and then guesses no PropertyGuru address at all', () => {
+    const f = run([{ ...own, '@id': PG.replace('500000001', '500000999') + '#property' }])
+    expect(f.address).toBeUndefined(); expect(f.lat).toBeUndefined(); expect(f.rent).toBe(1500)
+  })
+  it('guesses no address on a PropertyGuru page without structured data, so the pin is found by the building’s name', () => {
+    expect(run([]).address).toBeUndefined()
+  })
+  it('still reads the address from the text on other sites', () => {
+    expect(run([], 'https://www.mudah.my/x-1.htm').address).toBe('1, Jalan Kerja, 50470 Kuala Lumpur')
+  })
+  it('refuses coordinates that are not real ones', () => {
+    for (const geo of [{ latitude: 'x', longitude: 101 }, { latitude: 0, longitude: 0 }, { latitude: 300, longitude: 101 }]) expect(run([{ ...own, geo }]).lat).toBeUndefined()
   })
 })
